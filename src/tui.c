@@ -4879,17 +4879,16 @@ handle_keys(struct ui *u)
 					        u->input_pos, u->input_len));
 				u->kill_len = 0; /* Delete doesn't feed yank */
 				break;
-			case KEY_PPAGE: { /* PageUp: scroll transcript back */
-				int page = getmaxy(u->txt) - 1;
+			case KEY_PPAGE: { /* PageUp: scroll back a third */
+				int page = getmaxy(u->txt) / 3;
 				if (page < 1)
 					page = 1;
 				u->scroll += (size_t)page;
 				u->dirty = true;
 				break;
 			}
-			case KEY_NPAGE: { /* PageDown: scroll toward the bottom
-			                   */
-				int page = getmaxy(u->txt) - 1;
+			case KEY_NPAGE: { /* PageDown: forward a third */
+				int page = getmaxy(u->txt) / 3;
 				if (page < 1)
 					page = 1;
 				if (u->scroll > (size_t)page)
@@ -4900,8 +4899,8 @@ handle_keys(struct ui *u)
 				break;
 			}
 			case KEY_MOUSE: {
-				/* Wheel notch: a few lines, not a full page
-				 * like PgUp/PgDn. Terminals report wheel
+				/* Wheel notch: a few lines, less than
+				 * PgUp/PgDn. Terminals report wheel
 				 * motion as button-4/5 press events, no
 				 * corresponding release. */
 				MEVENT event;
