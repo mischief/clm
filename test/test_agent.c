@@ -3903,6 +3903,27 @@ test_parse_vision(void)
 	    "audio: multimodal alone means images");
 }
 
+/* An unreachable server: the failed probe releases the waiting turn at
+ * once, not after CLM_CAPS_WAIT_MS. Port 1 refuses the connection. */
+static void
+test_caps_wait_offline(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	uint64_t t0;
+
+	st.loop = loop;
+	st.agent = make_agent(&st, 1);
+	CHECK(clm_agent_check_connection(st.agent) == 0, "offline: probe");
+	t0 = uv_hrtime();
+	CHECK(clm_agent_submit(st.agent, "hi") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status != 0 && uv_hrtime() - t0 < 1000000000ull,
+	    "offline: the turn fails without waiting out the probe timer");
+	clm_agent_free(st.agent);
+	clm_host_uv_free(st.host);
+	uv_run(st.loop, UV_RUN_DEFAULT);
+}
+
 /* The first turn waits for the catalogue, which says the model takes
  * audio: read_audio is offered with no audio key in config. */
 static void
@@ -5027,6 +5048,7 @@ test_agent_suite(void *arg)
 	test_refused_audio_dropped(&loop);
 	test_openrouter_error_detail(&loop);
 	test_caps_wait(&loop);
+	test_caps_wait_offline(&loop);
 	test_binary_tool_output(&loop);
 	test_bg_exec(&loop);
 	test_agent_free_during_bg_exec(&loop);

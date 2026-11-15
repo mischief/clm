@@ -2966,6 +2966,7 @@ health_error_cb(int error_code, const char *error_msg, void *user)
 	if (agent != NULL && agent->cb_on_connection)
 		agent->cb_on_connection(CLM_CONN_OFFLINE,
 		    error_msg ? error_msg : "unreachable", agent->cb_user);
+	caps_settled(agent);
 }
 
 int
