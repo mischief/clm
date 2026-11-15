@@ -534,9 +534,6 @@ mcp_block_note(cJSON *block, const char *type)
 
 	if (type == NULL)
 		r = asprintf(&s, "[untyped block omitted]");
-	else if (strcmp(type, "audio") == 0)
-		r = asprintf(&s, "[audio omitted: %s]",
-		    mcp_str(block, "mimeType", "unknown type"));
 	else if (strcmp(type, "resource_link") == 0)
 		r = asprintf(
 		    &s, "[resource link: %s]", mcp_str(block, "uri", "?"));
@@ -580,7 +577,10 @@ mcp_complete(struct clm_tool_invocation *inv, cJSON *result)
 		const char *s = mcp_str(block, "text", NULL);
 		autofree char *note = NULL;
 
-		if (type != NULL && strcmp(type, "image") == 0) {
+		/* One image or audio block goes with the result. */
+		if (type != NULL &&
+		    (strcmp(type, "image") == 0 ||
+		        strcmp(type, "audio") == 0)) {
 			if (image == NULL)
 				image = block;
 			else
@@ -604,8 +604,9 @@ mcp_complete(struct clm_tool_invocation *inv, cJSON *result)
 	if (more_images > 0) {
 		char note[64];
 
-		(void)snprintf(note, sizeof(note), "[%d more image%s omitted]",
-		    more_images, more_images > 1 ? "s" : "");
+		(void)snprintf(note, sizeof(note),
+		    "[%d more image or audio block%s omitted]", more_images,
+		    more_images > 1 ? "s" : "");
 		if (mcp_append(&text, &len, note) != 0) {
 			clm_tool_fail(inv, "out of memory");
 			return;
@@ -614,9 +615,17 @@ mcp_complete(struct clm_tool_invocation *inv, cJSON *result)
 	if (image != NULL) {
 		const char *data = cJSON_GetStringValue(
 		    cJSON_GetObjectItemCaseSensitive(image, "data"));
+		const char *type = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(image, "type"));
 
-		clm_tool_complete_image_base64(inv, text != NULL ? text : "",
-		    data, data != NULL ? strlen(data) : 0);
+		if (strcmp(type, "audio") == 0)
+			clm_tool_complete_audio_base64(inv,
+			    text != NULL ? text : "", data,
+			    data != NULL ? strlen(data) : 0);
+		else
+			clm_tool_complete_image_base64(inv,
+			    text != NULL ? text : "", data,
+			    data != NULL ? strlen(data) : 0);
 		return;
 	}
 	if (text == NULL) {

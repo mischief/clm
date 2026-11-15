@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: ISC
 /*
- * Image helpers for image input: base64 for data URLs, and recognition of
- * an image by its first bytes, with its size read from the header. Nothing
- * here decodes pixels.
+ * Helpers for image and audio input: base64 for data URLs, and recognition
+ * of an image or an audio file by its first bytes. Image sizes come from the
+ * header. Nothing here decodes pixels or samples.
  */
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -256,4 +257,65 @@ clm_image_sniff(const uint8_t *data, size_t len, const char **media_type,
 	if (height != NULL)
 		*height = h;
 	return 0;
+}
+
+/* Audio types by media type, with the "format" name of an input_audio part. */
+static const struct {
+	const char *media_type;
+	const char *format;
+} audio_types[] = {
+    {"audio/wav", "wav"},
+    {"audio/mpeg", "mp3"},
+    {"audio/flac", "flac"},
+    {"audio/ogg", "ogg"},
+    {"audio/aiff", "aiff"},
+};
+
+/* An MPEG audio frame header: sync, a known version and layer III. */
+static bool
+mp3_frame(const uint8_t *d, size_t len)
+{
+	return len >= 4 && d[0] == 0xff && (d[1] & 0xe0) == 0xe0 &&
+	    (d[1] & 0x18) != 0x08 && (d[1] & 0x06) == 0x02 &&
+	    (d[2] & 0xf0) != 0xf0 && (d[2] & 0x0c) != 0x0c;
+}
+
+int
+clm_audio_sniff(const uint8_t *data, size_t len, const char **media_type)
+{
+	const char *mt;
+
+	if (data == NULL)
+		return -EINVAL;
+	if (len >= 12 && memcmp(data, "RIFF", 4) == 0 &&
+	    memcmp(data + 8, "WAVE", 4) == 0)
+		mt = "audio/wav";
+	else if (len >= 12 && memcmp(data, "FORM", 4) == 0 &&
+	    (memcmp(data + 8, "AIFF", 4) == 0 ||
+	        memcmp(data + 8, "AIFC", 4) == 0))
+		mt = "audio/aiff";
+	else if (len >= 4 && memcmp(data, "fLaC", 4) == 0)
+		mt = "audio/flac";
+	else if (len >= 4 && memcmp(data, "OggS", 4) == 0)
+		mt = "audio/ogg";
+	else if ((len >= 10 && memcmp(data, "ID3", 3) == 0) ||
+	    mp3_frame(data, len))
+		mt = "audio/mpeg";
+	else
+		return -EINVAL;
+	if (media_type != NULL)
+		*media_type = mt;
+	return 0;
+}
+
+const char *
+clm_audio_format(const char *media_type)
+{
+	if (media_type == NULL)
+		return NULL;
+	for (size_t i = 0; i < sizeof(audio_types) / sizeof(audio_types[0]);
+	    i++)
+		if (strcmp(media_type, audio_types[i].media_type) == 0)
+			return audio_types[i].format;
+	return NULL;
 }

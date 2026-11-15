@@ -674,6 +674,8 @@ cb_turn_done(int status, void *user)
 		if (status == 0)
 			session_after_compact(u);
 	}
+	if (clm_agent_take_history_edited(u->fa.agent))
+		session_after_compact(u);
 	u->busy = false;
 	u->perm_count = 0; /* no prompt outlives its turn */
 	u->perm_showing = false;
@@ -3442,6 +3444,24 @@ set_connection(
 	return rc < 0 ? rc : clm_agent_set_provider(u->fa.agent, &conn.cfg);
 }
 
+/* Report a failed connection switch. what is "model" or "provider". */
+static void
+switch_failed(struct ui *u, int rc, const char *what)
+{
+	char msg[512];
+
+	if (rc == -EBUSY)
+		(void)snprintf(
+		    msg, sizeof(msg), "\nbusy; try again when idle\n");
+	else if (rc == -EOPNOTSUPP)
+		(void)snprintf(msg, sizeof(msg), "\ncannot switch %s: %s\n",
+		    what, clm_agent_get_last_error(u->fa.agent));
+	else
+		(void)snprintf(
+		    msg, sizeof(msg), "\nfailed to switch %s\n", what);
+	ui_push(u, ST_ERROR, msg);
+}
+
 static void
 cmd_model(struct ui *u, const char *arg)
 {
@@ -3514,12 +3534,8 @@ cmd_model(struct ui *u, const char *arg)
 					    arg);
 					ui_push(u, ST_META, msg);
 					clm_agent_check_connection(u->fa.agent);
-				} else if (rc == -EBUSY) {
-					ui_push(u, ST_ERROR,
-					    "\nbusy; try again when idle\n");
 				} else {
-					ui_push(u, ST_ERROR,
-					    "\nfailed to switch model\n");
+					switch_failed(u, rc, "model");
 				}
 			}
 		} else {
@@ -3535,12 +3551,8 @@ cmd_model(struct ui *u, const char *arg)
 				    "\n[switched to model: %s]\n", arg);
 				ui_push(u, ST_META, msg);
 				clm_agent_check_connection(u->fa.agent);
-			} else if (rc == -EBUSY) {
-				ui_push(u, ST_ERROR,
-				    "\nbusy; try again when idle\n");
 			} else {
-				ui_push(
-				    u, ST_ERROR, "\nfailed to switch model\n");
+				switch_failed(u, rc, "model");
 			}
 		}
 	}
@@ -3579,12 +3591,8 @@ cmd_provider(struct ui *u, const char *arg)
 				    "\n[switched to provider: %s]\n", arg);
 				ui_push(u, ST_META, msg);
 				clm_agent_check_connection(u->fa.agent);
-			} else if (rc == -EBUSY) {
-				ui_push(u, ST_ERROR,
-				    "\nbusy; try again when idle\n");
 			} else {
-				ui_push(u, ST_ERROR,
-				    "\nfailed to switch provider\n");
+				switch_failed(u, rc, "provider");
 			}
 		}
 	}

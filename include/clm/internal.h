@@ -191,6 +191,9 @@ struct clm_agent {
 	 * interrupted chain is about to resume); polled/cleared via
 	 * clm_agent_take_mid_chain_compact_succeeded(). */
 	bool mid_chain_compact_succeeded;
+	/* History changed in place (refused media dropped); a session log
+	 * has to be rewritten. See clm_agent_take_history_edited. */
+	bool history_edited;
 
 	/* Set instead of firing any callback when a mid-chain autocompact
 	 * (see compact_resume_chain above) fails -- there's no "turn done"
@@ -210,6 +213,15 @@ struct clm_agent {
 	bool tools_unsupported;
 	int vision;     /* 1 takes images, -1 does not, 0 unknown */
 	int vision_cfg; /* the configured value; nonzero wins over servers */
+	int audio;      /* 1 takes audio, -1 does not, 0 unknown */
+	int audio_cfg;  /* the configured value; nonzero wins over servers */
+	/* What the tool list offers, fixed at the first request to a model
+	 * so the list stays the same for the prompt cache. */
+	bool caps_frozen;
+	int schema_vision, schema_audio;
+	/* Holds the first turn after a model change while the capability
+	 * probes run. See agent_begin_turn. */
+	struct clm_timer *caps_timer;
 
 	/* Images uploaded through the provider's files endpoint, so a
 	 * request names each one by id instead of carrying its bytes. The
@@ -290,6 +302,16 @@ int clm_image_sniff(const uint8_t *data, size_t len, const char **media_type,
     uint32_t *width, uint32_t *height);
 
 /*
+ * Recognize a WAV, MP3, FLAC, Ogg or AIFF file by its first bytes. Returns 0
+ * and sets *media_type (may be NULL; static), or -EINVAL for anything else.
+ */
+int clm_audio_sniff(const uint8_t *data, size_t len, const char **media_type);
+
+/* The input_audio "format" of an audio media type ("audio/wav" -> "wav"),
+ * or NULL when the type is not audio clm knows. */
+const char *clm_audio_format(const char *media_type);
+
+/*
  * One image data URL sent to the provider's files endpoint. file_id is NULL
  * when the upload failed: that image goes inline from then on. The key is a
  * 64-bit FNV-1a hash of the URL plus its length.
@@ -348,8 +370,13 @@ int clm_parse_model_ctx(const char *body, int64_t *ctx_out);
  * or "vision"), from a /v1/models catalogue entry or a model document.
  */
 int clm_parse_props_vision(const char *body);
+int clm_parse_props_audio(const char *body); /* modalities.audio, the same */
 int clm_parse_models_vision_for(const char *body, const char *model);
 int clm_parse_model_vision(const char *body);
+/* The same for audio: an "audio" capability, or "audio" in
+ * architecture.input_modalities. */
+int clm_parse_models_audio_for(const char *body, const char *model);
+int clm_parse_model_audio(const char *body);
 
 /*
  * Parse an OpenAI-compatible GET /v1/models body ({"data":[{"id":...}]})

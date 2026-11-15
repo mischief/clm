@@ -193,7 +193,7 @@ Set a value such as
 for a backend that refuses
 .Qq none .
 A per-model entry overrides this provider-wide value.
-.It Va context_size , Va autocompact_pct , Va autocompact_tokens , Va vision , Va file_uploads
+.It Va context_size , Va autocompact_pct , Va autocompact_tokens , Va vision , Va audio , Va file_uploads
 Context tuning for every model on this connection; see the
 .Va models
 entries of the same name below, which override these per model.
@@ -242,13 +242,46 @@ and some servers list a
 .Qq multimodal
 or
 .Qq vision
-capability in
+capability, or
+.Qq image
+in
+.Va architecture.input_modalities ,
+in
 .Pa /v1/models .
+The first turn after startup or a model switch waits up to three
+seconds for these answers, and the tool list is then fixed for that
+model.
 When it is known to be false, the
 .Va read_image
 tool is not offered to the model.
 When nothing says either way, images are sent, and an error from the
 server on such a turn names this key.
+.It Va audio
+Whether the model takes audio:
+.Dv true
+or
+.Dv false .
+Few models do, so audio goes only to a model known to take it: set
+.Dv true
+here, or the server says so.
+llama.cpp reports it in
+.Pa /props ,
+and a server's
+.Pa /v1/models
+can list an
+.Qq audio
+capability or, as OpenRouter does,
+.Qq audio
+in the model's
+.Va architecture.input_modalities .
+Then the
+.Va read_audio
+tool is offered, and WAV, MP3, FLAC, Ogg and AIFF files up to 20 MiB
+go to the model as
+.Qq input_audio
+parts in an OpenAI-compatible request.
+The Anthropic and Responses APIs take no audio; there the model gets a
+note in its place.
 .It Va file_uploads
 Whether to upload each image once to the provider's
 .Pa /v1/files

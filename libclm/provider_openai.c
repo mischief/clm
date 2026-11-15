@@ -42,8 +42,8 @@ tool_name_for(cJSON *messages, int i, const char *id)
 }
 
 /*
- * Move the images of one tool message into carrier, labelled, and leave
- * the message its text as a plain string.
+ * Move the images and audio of one tool message into carrier, labelled,
+ * and leave the message its text as a plain string.
  */
 static int
 split_tool_images(cJSON *messages, int i, cJSON *msg, cJSON *carrier)
@@ -77,12 +77,15 @@ split_tool_images(cJSON *messages, int i, cJSON *msg, cJSON *carrier)
 			memcpy(text + tlen, t != NULL ? t : "", n);
 			tlen += n;
 			text[tlen] = '\0';
-		} else if (type != NULL && strcmp(type, "image_url") == 0) {
+		} else if (type != NULL &&
+		    (strcmp(type, "image_url") == 0 ||
+		        strcmp(type, "input_audio") == 0)) {
 			char label[256];
 			cJSON *lp = cJSON_CreateObject();
 
 			(void)snprintf(label, sizeof(label),
-			    "image from tool %s (call %s):",
+			    "%s from tool %s (call %s):",
+			    strcmp(type, "image_url") == 0 ? "image" : "audio",
 			    name != NULL ? name : "?", id != NULL ? id : "?");
 			if (lp == NULL ||
 			    cJSON_AddStringToObject(lp, "type", "text") ==
@@ -100,17 +103,17 @@ split_tool_images(cJSON *messages, int i, cJSON *msg, cJSON *carrier)
 	}
 	cJSON_DeleteItemFromObjectCaseSensitive(msg, "content");
 	cJSON_AddItemToObject(msg, "content",
-	    cJSON_CreateString(text != NULL ? text : "(image result)"));
+	    cJSON_CreateString(text != NULL ? text : "(media result)"));
 	free(text);
 	return 0;
 }
 
 /*
  * Chat completions reads only text from a tool message: OpenAI accepts
- * image parts there and silently ignores them. So the images of a batch of
- * tool results go in one user message right after the batch; a tool
- * message must follow its assistant tool_calls directly, so the carrier
- * never goes between them.
+ * image parts there and silently ignores them. So the images and audio of
+ * a batch of tool results go in one user message right after the batch. A
+ * tool message must follow its assistant tool_calls directly, so the
+ * carrier never goes between them.
  */
 static int
 carry_tool_images(cJSON *messages)

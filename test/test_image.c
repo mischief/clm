@@ -159,6 +159,49 @@ test_files_url(void)
 }
 
 static void
+test_audio_sniff(void)
+{
+	static const struct {
+		const char *bytes;
+		size_t len;
+		const char *want;
+	} cases[] = {
+	    {"RIFF\0\0\0\0WAVEfmt ", 16, "audio/wav"},
+	    {"FORM\0\0\0\0AIFFCOMM", 16, "audio/aiff"},
+	    {"FORM\0\0\0\0AIFCCOMM", 16, "audio/aiff"},
+	    {"fLaC\0\0\0\x22", 8, "audio/flac"},
+	    {"OggS\0\x02\0\0", 8, "audio/ogg"},
+	    {"ID3\x04\0\0\0\0\0\0", 10, "audio/mpeg"},
+	    {"\xff\xfb\x90\x64", 4, "audio/mpeg"},
+	};
+	const char *mt;
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		mt = NULL;
+		CHECK(clm_audio_sniff((const uint8_t *)cases[i].bytes,
+		          cases[i].len, &mt) == 0 &&
+		        mt != NULL && strcmp(mt, cases[i].want) == 0,
+		    "audio sniff");
+	}
+	CHECK(clm_audio_sniff(
+	          (const uint8_t *)"RIFF\0\0\0\0WEBPVP8 ", 16, NULL) == -EINVAL,
+	    "WebP is not audio");
+	CHECK(clm_audio_sniff((const uint8_t *)"\xff\xfb", 2, NULL) == -EINVAL,
+	    "short MP3 frame");
+	CHECK(clm_audio_sniff((const uint8_t *)"\xff\xff\xff\xff", 4, NULL) ==
+	        -EINVAL,
+	    "bad MP3 frame header");
+	CHECK(clm_audio_sniff((const uint8_t *)"\x89PNG\r\n\x1a\n", 8, NULL) ==
+	        -EINVAL,
+	    "PNG is not audio");
+	CHECK(clm_audio_sniff(NULL, 0, NULL) == -EINVAL, "NULL audio");
+	CHECK(strcmp(clm_audio_format("audio/mpeg"), "mp3") == 0,
+	    "mp3 format name");
+	CHECK(clm_audio_format("image/png") == NULL, "no format for an image");
+	CHECK(clm_audio_format(NULL) == NULL, "no format for NULL");
+}
+
+static void
 test_files_parse_id(void)
 {
 	char *id =
@@ -267,6 +310,7 @@ test_image_suite(void *arg)
 {
 	(void)arg;
 	test_files_url();
+	test_audio_sniff();
 	test_files_parse_id();
 	test_files_multipart();
 	test_files_apply();

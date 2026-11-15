@@ -90,9 +90,10 @@ tool_call_to_function_call_item(const cJSON *tc)
  */
 /*
  * A chat-completions parts array in responses spelling: "text" becomes
- * "input_text" and an "image_url" part becomes "input_image" with the
- * data URL. Used both for message content and for a function_call_output
- * output, which the Responses API also takes as a parts list.
+ * "input_text", an "image_url" part becomes "input_image" with the
+ * data URL, and an "input_audio" part becomes a text note. Used both for
+ * message content and for a function_call_output output, which the
+ * Responses API also takes as a parts list.
  */
 static cJSON *
 convert_parts(const cJSON *parts)
@@ -126,6 +127,12 @@ convert_parts(const cJSON *parts)
 			        cJSON_GetObjectItemCaseSensitive(
 			            p, "image_url"),
 			        "url"));
+		} else if (type != NULL && strcmp(type, "input_audio") == 0) {
+			/* Sent as a note: the audio models are on chat
+			 * completions only. */
+			ntype = "input_text";
+			key = "text";
+			val = "[audio omitted: this API does not take audio]";
 		}
 		if (ntype == NULL || val == NULL) {
 			cJSON_Delete(item);

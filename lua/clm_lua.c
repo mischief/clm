@@ -887,6 +887,14 @@ l_agent(lua_State *L)
 		    clm_lua_cfg_provider_int(lcfg, provbuf, "rate_burst", 0);
 		cfg.context_size = clm_lua_cfg_provider_model_int(
 		    lcfg, provbuf, model_id, "context_size", 0);
+		{
+			int64_t au = clm_lua_cfg_provider_model_int(lcfg,
+			    provbuf, model_id, "audio",
+			    clm_lua_cfg_provider_int(
+			        lcfg, provbuf, "audio", 0));
+
+			cfg.audio = au > 0 ? 1 : au < 0 ? -1 : 0;
+		}
 		model_opt = model_id;
 	}
 	cfg.provider = clm_provider_from_str(kind);
@@ -902,6 +910,10 @@ l_agent(lua_State *L)
 	cfg.stream = lua_isnil(L, -1) ? true : lua_toboolean(L, -1);
 	lua_pop(L, 1);
 	cfg.context_size = opt_int(L, 1, "context_size", cfg.context_size);
+	lua_getfield(L, 1, "audio");
+	if (lua_isboolean(L, -1))
+		cfg.audio = lua_toboolean(L, -1) ? 1 : -1;
+	lua_pop(L, 1);
 	cfg.max_iterations = (size_t)opt_int(L, 1, "max_iterations", 0);
 
 	r = clm_host_uv_new(&la->c->loop, &la->host);
@@ -918,12 +930,14 @@ l_agent(lua_State *L)
 	clm_agent_set_cache_system(la->agent, lua_toboolean(L, -1));
 	lua_pop(L, 1);
 	(void)clm_agent_add_turn_hook(la->agent, turn_hook, la);
+	/* Learn what the model takes; the first turn waits for the answer. */
+	(void)clm_agent_check_connection(la->agent);
 
 	/* builtins = false drops the file tools; a list keeps only those. */
 	lua_getfield(L, 1, "builtins");
 	if (lua_isboolean(L, -1) || lua_istable(L, -1)) {
-		static const char *const names[] = {
-		    "read_file", "write_file", "list_dir", "read_image"};
+		static const char *const names[] = {"read_file", "write_file",
+		    "list_dir", "read_image", "read_audio"};
 
 		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 			bool keep = false;

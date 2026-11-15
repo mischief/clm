@@ -454,7 +454,8 @@ test_image_blocks(uv_loop_t *loop)
 	}
 	run_call(loop, false, three, &st, req, sizeof(req));
 	check(st.outcome == CLM_TOOL_OK &&
-	        strcmp(st.content, "[2 more images omitted]") == 0 &&
+	        strcmp(st.content, "[2 more image or audio blocks omitted]") ==
+	            0 &&
 	        strstr(req, "data:image/png;base64," PNG_B64) != NULL,
 	    "extra images get a note");
 	run_call(loop, false, bad, &st, req, sizeof(req));
@@ -482,12 +483,14 @@ test_other_blocks(uv_loop_t *loop)
 	run_call(loop, false, result, &st, req, sizeof(req));
 	check(st.outcome == CLM_TOOL_OK &&
 	        strcmp(st.content,
-	            "a\n[audio omitted: audio/wav]\n"
+	            "a\n"
 	            "[resource link: file:///x]\n"
 	            "[resource file:///t]\nbody\n"
 	            "[resource omitted: file:///b]\n"
-	            "[video block omitted]") == 0,
-	    "other blocks become notes");
+	            "[video block omitted]\n"
+	            "[audio omitted: not WAV, MP3, FLAC, Ogg or AIFF audio]") ==
+	            0,
+	    "other blocks become notes; bad audio gets a note");
 }
 
 static int

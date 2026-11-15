@@ -110,15 +110,49 @@ clm_message_add_attachment(struct clm_message *m, const char *media_type,
 	return 0;
 }
 
-/* {"type":"image_url","image_url":{"url":"data:<type>;base64,<data>"}} */
+/* {"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}} */
+static cJSON *
+audio_part(const struct clm_attachment *a, const char *format)
+{
+	cJSON *part = cJSON_CreateObject();
+	cJSON *ia = cJSON_CreateObject();
+	char *b64 = malloc(clm_base64_len(a->len) + 1);
+
+	if (part == NULL || ia == NULL || b64 == NULL)
+		goto fail;
+	clm_base64_encode(a->data, a->len, b64);
+	if (cJSON_AddStringToObject(ia, "data", b64) == NULL ||
+	    cJSON_AddStringToObject(ia, "format", format) == NULL)
+		goto fail;
+	free(b64);
+	b64 = NULL;
+	if (cJSON_AddStringToObject(part, "type", "input_audio") == NULL)
+		goto fail;
+	cJSON_AddItemToObject(part, "input_audio", ia);
+	return part;
+fail:
+	free(b64);
+	cJSON_Delete(ia);
+	cJSON_Delete(part);
+	return NULL;
+}
+
+/* {"type":"image_url","image_url":{"url":"data:<type>;base64,<data>"}},
+ * or an input_audio part for audio. */
 static cJSON *
 attachment_part(const struct clm_attachment *a)
 {
-	cJSON *part = cJSON_CreateObject();
-	cJSON *iu = cJSON_CreateObject();
-	size_t pre = strlen("data:;base64,") + strlen(a->media_type);
-	char *url = malloc(pre + clm_base64_len(a->len) + 1);
+	const char *format = clm_audio_format(a->media_type);
+	cJSON *part, *iu;
+	size_t pre;
+	char *url;
 
+	if (format != NULL)
+		return audio_part(a, format);
+	part = cJSON_CreateObject();
+	iu = cJSON_CreateObject();
+	pre = strlen("data:;base64,") + strlen(a->media_type);
+	url = malloc(pre + clm_base64_len(a->len) + 1);
 	if (part == NULL || iu == NULL || url == NULL)
 		goto fail;
 	(void)snprintf(url, pre + 1, "data:%s;base64,", a->media_type);
@@ -139,7 +173,7 @@ fail:
 }
 
 /* Turn msg's string content into a parts array: the text, then one
- * image_url part per attachment. */
+ * image_url or input_audio part per attachment. */
 static int
 content_to_parts(cJSON *msg, const struct clm_message *m)
 {
@@ -726,6 +760,50 @@ clm_history_add_tool_result(struct clm_history *h, const char *tool_call_id,
 
 	TAILQ_INSERT_TAIL(h, m, entries);
 	return m;
+}
+
+int
+clm_history_drop_recent_attachments(struct clm_history *h)
+{
+	struct clm_message *m;
+	int dropped = 0;
+
+	if (h == NULL)
+		return -EINVAL;
+	for (m = TAILQ_LAST(h, clm_history);
+	    m != NULL && m->role != CLM_ROLE_ASSISTANT;
+	    m = TAILQ_PREV(m, clm_history, entries)) {
+		size_t na = m->n_attachments, audio = 0;
+
+		if (na == 0)
+			continue;
+		for (size_t i = 0; i < na; i++)
+			if (strncmp(
+			        m->attachments[i].media_type, "audio/", 6) == 0)
+				audio++;
+		/* Compressed content cannot take a note without the
+		 * decompressor; the media goes all the same. */
+		if (!m->content_compressed) {
+			autofree char *note = NULL;
+			const char *what = audio == na ? "audio"
+			    : audio == 0               ? "image"
+			                               : "image and audio";
+
+			if (asprintf(&note,
+			        "%s%s[%s dropped: the server refused the "
+			        "request that carried it]",
+			        m->content != NULL ? m->content : "",
+			        m->content != NULL && m->content[0] != '\0'
+			            ? "\n"
+			            : "",
+			        what) < 0 ||
+			    message_set_content(m, note, NULL) < 0)
+				return -ENOMEM;
+		}
+		drop_attachments(m);
+		dropped += (int)na;
+	}
+	return dropped;
 }
 
 int

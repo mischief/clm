@@ -390,6 +390,16 @@ blob_ext(const char *media_type)
 		return "gif";
 	if (strcmp(media_type, "image/webp") == 0)
 		return "webp";
+	if (strcmp(media_type, "audio/wav") == 0)
+		return "wav";
+	if (strcmp(media_type, "audio/mpeg") == 0)
+		return "mp3";
+	if (strcmp(media_type, "audio/flac") == 0)
+		return "flac";
+	if (strcmp(media_type, "audio/ogg") == 0)
+		return "ogg";
+	if (strcmp(media_type, "audio/aiff") == 0)
+		return "aiff";
 	return "bin";
 }
 
@@ -442,7 +452,7 @@ blob_write(const char *path, const uint8_t *data, size_t len)
 }
 
 /*
- * Store each image of m in the blob directory and add the references to
+ * Store each attachment of m in the blob directory and add the references to
  * obj as "attachments". The files are on disk before the caller writes
  * the line that names them.
  */
@@ -479,7 +489,10 @@ store_attachments(const char *log_path, const struct clm_message *m, cJSON *obj)
 		r = blob_write(path, a->data, a->len);
 		if (r < 0)
 			return r;
-		if (cJSON_AddStringToObject(e, "type", "image") == NULL ||
+		if (cJSON_AddStringToObject(e, "type",
+		        strncmp(a->media_type, "audio/", 6) == 0
+		            ? "audio"
+		            : "image") == NULL ||
 		    cJSON_AddStringToObject(e, "media_type", a->media_type) ==
 		        NULL ||
 		    cJSON_AddStringToObject(e, "sha256", sha) == NULL ||
@@ -1058,7 +1071,7 @@ clm_session_free(struct clm_session *s)
 }
 
 /*
- * Read the images a message record names from bdir. A missing one adds a
+ * Read the attachments a message record names from bdir. A missing one adds a
  * note to the record's content instead, so the model is told. imgs has
  * room for every reference; returns the number read into it.
  */
@@ -1091,8 +1104,10 @@ load_attachments(
 			autofree char *note = NULL;
 
 			if (asprintf(&note,
-			        "%s\n[image missing from the session "
+			        "%s\n[%s missing from the session "
 			        "log: %s]",
+			        strncmp(mt, "audio/", 6) == 0 ? "audio"
+			                                      : "image",
 			        c != NULL ? c : "", mt) >= 0)
 				cJSON_ReplaceItemInObjectCaseSensitive(
 				    obj, "content", cJSON_CreateString(note));

@@ -29,6 +29,9 @@
 /* Larger images are refused, not scaled: clm has no image decoder. The
  * Anthropic API takes about 5 MB per image. */
 #define CLM_IMAGE_MAX_BYTES ((size_t)5 * 1024 * 1024)
+/* Audio goes inline as base64, a third larger. 20 MiB is about two minutes
+ * of CD-quality WAV. Use MP3 or FLAC for longer clips. */
+#define CLM_AUDIO_MAX_BYTES ((size_t)20 * 1024 * 1024)
 
 /*
  * One in-flight tool call. Owned by its batch. Completed exactly once via
@@ -375,18 +378,25 @@ clm_tools_build_schema(const struct clm_agent *agent)
 {
 	cJSON *arr = cJSON_CreateArray();
 	const struct clm_tool *t;
+	int vision, audio;
 
 	if (agent == NULL)
 		return NULL;
 
 	if (arr == NULL)
 		return NULL;
+	/* The capabilities fixed at the model's first request, so the list
+	 * stays the same while the probes learn more. */
+	vision = agent->caps_frozen ? agent->schema_vision : agent->vision;
+	audio = agent->caps_frozen ? agent->schema_audio : agent->audio;
 
 	TAILQ_FOREACH(t, &agent->tools, entries)
 	{
 		if (t->removed || (t->flags & CLM_TOOL_HIDDEN))
 			continue;
-		if ((t->flags & CLM_TOOL_VISION) && agent->vision < 0)
+		if ((t->flags & CLM_TOOL_VISION) && vision < 0)
+			continue;
+		if ((t->flags & CLM_TOOL_AUDIO) && audio <= 0)
 			continue;
 		cJSON *sch = tool_schema(t);
 		if (sch != NULL)
@@ -1176,6 +1186,82 @@ clm_tool_complete_image_base64(struct clm_tool_invocation *inv,
 		return;
 	}
 	if (asprintf(&note, "%s%s[image omitted: %s]", text,
+	        *text != '\0' ? "\n" : "", why) < 0)
+		note = NULL;
+	clm_tool_complete(inv, note != NULL ? note : text);
+}
+
+void
+clm_tool_complete_audio(struct clm_tool_invocation *inv, const char *text,
+    const char *media_type, const uint8_t *data, size_t len)
+{
+	struct clm_attachment att;
+
+	if (inv == NULL || inv->completed)
+		return;
+	if (clm_audio_format(media_type) == NULL || data == NULL || len == 0) {
+		clm_tool_fail(inv, "no audio");
+		return;
+	}
+	if (text == NULL)
+		text = "";
+	clm_debug("[result] %s -> %s (+%s, %zu bytes)", inv->name, text,
+	    media_type, len);
+	if (inv->timed_out) {
+		finalize_timeout(inv);
+		return;
+	}
+	/* Few models take audio, so it goes only to a model known to. */
+	if (!inv->batch->detached && inv->batch->agent->audio <= 0) {
+		autofree char *note = NULL;
+
+		if (asprintf(&note,
+		        "%s%s[audio omitted: the model is not known to take "
+		        "audio]",
+		        text, *text != '\0' ? "\n" : "") < 0)
+			note = NULL;
+		inv_finalize(inv, (const uint8_t *)(note != NULL ? note : text),
+		    strlen(note != NULL ? note : text), CLM_TOOL_OK, NULL);
+		return;
+	}
+	att.media_type = (char *)media_type;
+	att.data = (uint8_t *)data;
+	att.len = len;
+	inv_finalize(
+	    inv, (const uint8_t *)text, strlen(text), CLM_TOOL_OK, &att);
+}
+
+void
+clm_tool_complete_audio_base64(struct clm_tool_invocation *inv,
+    const char *text, const char *b64, size_t b64len)
+{
+	autofree uint8_t *buf = NULL;
+	autofree char *note = NULL;
+	const char *mt = NULL, *why = NULL;
+	size_t n = 0, cap = b64len / 4 * 3;
+
+	if (inv == NULL || inv->completed)
+		return;
+	if (text == NULL)
+		text = "";
+	if (b64 == NULL || b64len == 0)
+		why = "no data";
+	else if (cap > CLM_AUDIO_MAX_BYTES)
+		why = "too large";
+	if (why == NULL) {
+		buf = malloc(cap);
+		if (buf == NULL)
+			why = "out of memory";
+	}
+	if (why == NULL && clm_base64_decode(b64, b64len, buf, &n) != 0)
+		why = "bad base64";
+	if (why == NULL && clm_audio_sniff(buf, n, &mt) != 0)
+		why = "not WAV, MP3, FLAC, Ogg or AIFF audio";
+	if (why == NULL) {
+		clm_tool_complete_audio(inv, text, mt, buf, n);
+		return;
+	}
+	if (asprintf(&note, "%s%s[audio omitted: %s]", text,
 	        *text != '\0' ? "\n" : "", why) < 0)
 		note = NULL;
 	clm_tool_complete(inv, note != NULL ? note : text);
@@ -1985,8 +2071,8 @@ tool_list_dir(struct clm_tool_invocation *inv, void *user)
 	clm_tool_complete(inv, out);
 }
 
-/* read_image needs a buffer as large as an image, which a microcontroller
- * does not have, so ESP-IDF builds leave it out. */
+/* read_image and read_audio need a buffer as large as the file, which a
+ * microcontroller does not have, so ESP-IDF builds leave them out. */
 #ifndef ESP_PLATFORM
 
 /*
@@ -1996,7 +2082,7 @@ tool_list_dir(struct clm_tool_invocation *inv, void *user)
  * refuse it. Returns the malloc'd bytes, or NULL with *why set.
  */
 static uint8_t *
-read_image_file(const char *path, size_t max, size_t *len, const char **why)
+read_media_file(const char *path, size_t max, size_t *len, const char **why)
 {
 	autoclose int fd =
 	    open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
@@ -2047,7 +2133,8 @@ read_image_file(const char *path, size_t max, size_t *len, const char **why)
 		n += (size_t)r;
 	}
 	if (n > max) {
-		*why = "larger than 5 MiB";
+		*why = max == CLM_AUDIO_MAX_BYTES ? "larger than 20 MiB"
+		                                  : "larger than 5 MiB";
 		return NULL;
 	}
 	*len = n;
@@ -2085,7 +2172,7 @@ tool_read_image(struct clm_tool_invocation *inv, void *user)
 		}
 	}
 
-	data = read_image_file(path, CLM_IMAGE_MAX_BYTES, &len, &why);
+	data = read_media_file(path, CLM_IMAGE_MAX_BYTES, &len, &why);
 	if (data == NULL) {
 		(void)snprintf(msg, sizeof(msg), "cannot read '%s': %s", path,
 		    why != NULL ? why : "unknown error");
@@ -2102,6 +2189,52 @@ tool_read_image(struct clm_tool_invocation *inv, void *user)
 	    mt + strlen("image/"), (unsigned)w, (unsigned)h,
 	    (len + 1023) / 1024);
 	clm_tool_complete_image(inv, msg, mt, data, len);
+}
+
+static void
+tool_read_audio(struct clm_tool_invocation *inv, void *user)
+{
+	json_cleanup cJSON *args = inv_args(inv);
+	autofree char *path = NULL;
+	autofree uint8_t *data = NULL;
+	const char *why = NULL, *mt = NULL;
+	size_t len = 0;
+	char msg[512];
+
+	(void)user;
+	if (args == NULL || !cJSON_IsObject(args)) {
+		clm_tool_fail(inv, "invalid arguments");
+		return;
+	}
+	path = arg_string(args, "path");
+	if (path == NULL) {
+		clm_tool_fail(inv, "missing required string argument 'path'");
+		return;
+	}
+	{
+		char *ep = expand_tilde(path);
+		if (ep != NULL) {
+			free(path);
+			path = ep;
+		}
+	}
+
+	data = read_media_file(path, CLM_AUDIO_MAX_BYTES, &len, &why);
+	if (data == NULL) {
+		(void)snprintf(msg, sizeof(msg), "cannot read '%s': %s", path,
+		    why != NULL ? why : "unknown error");
+		clm_tool_fail(inv, msg);
+		return;
+	}
+	if (clm_audio_sniff(data, len, &mt) < 0) {
+		(void)snprintf(msg, sizeof(msg),
+		    "'%s' is not WAV, MP3, FLAC, Ogg or AIFF audio", path);
+		clm_tool_fail(inv, msg);
+		return;
+	}
+	(void)snprintf(msg, sizeof(msg), "audio %s: %s, %zu KiB", path,
+	    clm_audio_format(mt), (len + 1023) / 1024);
+	clm_tool_complete_audio(inv, msg, mt, data, len);
 }
 #endif /* ESP_PLATFORM */
 
@@ -2168,6 +2301,21 @@ clm_tools_register_builtins(struct clm_agent *agent)
 	    /* read-only: safe to run unprompted */
 	    .flags = CLM_TOOL_NO_PROMPT | CLM_TOOL_VISION,
 	};
+	const struct clm_tool_def audio_def = {
+	    .name = "read_audio",
+	    .description = "listen to an audio file (WAV, MP3, FLAC, Ogg or "
+	                   "AIFF, at most 20 MiB): the audio itself comes "
+	                   "back with the result. Use it when a path to an "
+	                   "audio file turns up and hearing it would help.",
+	    .params_schema = "{\"type\":\"object\","
+	                     "\"properties\":{"
+	                     "\"path\":{\"type\":\"string\",\"description\":"
+	                     "\"path to the audio file\"}},"
+	                     "\"required\":[\"path\"]}",
+	    .invoke = tool_read_audio,
+	    /* read-only: safe to run unprompted */
+	    .flags = CLM_TOOL_NO_PROMPT | CLM_TOOL_AUDIO,
+	};
 #endif
 
 	r = clm_tool_add(agent, &write_def);
@@ -2178,6 +2326,9 @@ clm_tools_register_builtins(struct clm_agent *agent)
 	if (r < 0)
 		return r;
 	r = clm_tool_add(agent, &image_def);
+	if (r < 0)
+		return r;
+	r = clm_tool_add(agent, &audio_def);
 #endif
 	return r;
 }

@@ -208,7 +208,8 @@ fail:
 }
 
 /* Append a chat-completions parts array to blocks as text and image
- * blocks. Empty text is dropped: the API rejects empty text blocks. */
+ * blocks. Audio becomes a text note. Empty text is dropped: the API
+ * rejects empty text blocks. */
 static int
 append_part_blocks(cJSON *blocks, const cJSON *parts)
 {
@@ -248,6 +249,19 @@ append_part_blocks(cJSON *blocks, const cJSON *parts)
 			            iu, "file_id")));
 			if (b == NULL)
 				return -1;
+		} else if (type != NULL && strcmp(type, "input_audio") == 0) {
+			/* The Messages API has no audio block. The note keeps
+			 * the model from describing audio it never got. */
+			b = cJSON_CreateObject();
+			if (b == NULL ||
+			    cJSON_AddStringToObject(b, "type", "text") ==
+			        NULL ||
+			    cJSON_AddStringToObject(b, "text",
+			        "[audio omitted: this API does not take "
+			        "audio]") == NULL) {
+				cJSON_Delete(b);
+				return -1;
+			}
 		} else {
 			continue;
 		}

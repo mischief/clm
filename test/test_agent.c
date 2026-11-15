@@ -25,6 +25,7 @@ struct tstate {
 	int stream;
 	enum clm_provider provider;
 	int vision;
+	int audio;
 	int file_uploads; /* also points base_url at /v1/messages */
 	const char *system_prompt;
 	const char *system_prompt_suffix;
@@ -234,6 +235,7 @@ make_agent(struct tstate *st, int port)
 	cfg.base_url = url;
 	cfg.provider = st->provider;
 	cfg.vision = st->vision;
+	cfg.audio = st->audio;
 	cfg.file_uploads = st->file_uploads;
 	cfg.model = "test-model";
 	cfg.stream = st->stream;
@@ -616,6 +618,235 @@ static const char anth_done[] =
     "\"content\":[{\"type\":\"text\",\"text\":\"done\"}],"
     "\"stop_reason\":\"end_turn\","
     "\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}";
+
+/* A 44-byte WAV header with no samples: enough for clm_audio_sniff. */
+static bool
+write_test_wav(char *path)
+{
+	static const uint8_t wav[] = "RIFF\x24\0\0\0WAVEfmt \x10\0\0\0"
+	                             "\x01\0\x01\0\x44\xac\0\0\x88\x58\x01\0"
+	                             "\x02\0\x10\0data\0\0\0\0";
+	int fd = mkstemp(path);
+	bool ok;
+
+	if (fd < 0)
+		return false;
+	ok = write(fd, wav, sizeof(wav) - 1) == (ssize_t)(sizeof(wav) - 1);
+	close(fd);
+	return ok;
+}
+
+/* (b1w) read_audio on a model known to take audio: the audio goes in an
+ * input_audio part in the carrier user message after the tool message. */
+static void
+test_read_audio(uv_loop_t *loop)
+{
+	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char args[128];
+	struct tstate st = {0};
+	struct canned_server *srv;
+	cJSON *body, *msgs, *tool, *user, *parts, *ia;
+	const char *label, *data, *format;
+	int n;
+
+	CHECK(write_test_wav(wav), "read_audio: temp wav");
+	st.loop = loop;
+	st.audio = 1;
+	srv = canned_start(loop);
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", wav);
+	canned_tool_call(srv, "read_audio", args);
+	canned_reply(srv, final_reply);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "listen") == 0, "submit");
+	run_until_done(&st);
+
+	CHECK(st.last_outcome == CLM_TOOL_OK, "read_audio: outcome ok");
+	CHECK(strstr(canned_last_request(srv),
+	          "\"name\":\"read_audio\",\"desc") != NULL,
+	    "read_audio: offered when the model takes audio");
+	body = request_json(canned_last_request(srv));
+	msgs = cJSON_GetObjectItemCaseSensitive(body, "messages");
+	n = cJSON_GetArraySize(msgs);
+	tool = cJSON_GetArrayItem(msgs, n - 2);
+	user = cJSON_GetArrayItem(msgs, n - 1);
+	parts = cJSON_GetObjectItemCaseSensitive(user, "content");
+	label = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(
+	    cJSON_GetArrayItem(parts, 0), "text"));
+	ia = cJSON_GetObjectItemCaseSensitive(
+	    cJSON_GetArrayItem(parts, 1), "input_audio");
+	data =
+	    cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(ia, "data"));
+	format = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(ia, "format"));
+	CHECK(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(tool, "content")),
+	    "read_audio: tool message keeps text only");
+	CHECK(label != NULL &&
+	        strcmp(label, "audio from tool read_audio (call c1):") == 0,
+	    "read_audio: carrier labels the audio");
+	CHECK(format != NULL && strcmp(format, "wav") == 0 && data != NULL &&
+	        strncmp(data, "UklGRiQAAABXQVZF", 16) == 0,
+	    "read_audio: input_audio holds base64 WAV");
+	cJSON_Delete(body);
+	{
+		/* The history now holds audio: only a model known to take
+		 * audio can take over. */
+		struct clm_cfg c = {0};
+
+		c.base_url = clm_agent_get_base_url(st.agent);
+		c.model = "text-only";
+		CHECK(clm_agent_set_provider(st.agent, &c) == -EOPNOTSUPP &&
+		        strstr(clm_agent_get_last_error(st.agent),
+		            "text-only is not known to take audio") != NULL,
+		    "read_audio: switch to a model without audio refused");
+		c.model = "omni";
+		c.audio = 1;
+		CHECK(clm_agent_set_provider(st.agent, &c) == 0,
+		    "read_audio: switch to a model with audio allowed");
+	}
+	teardown(&st, srv);
+	unlink(wav);
+}
+
+/* (b1x) audio unknown: read_audio is not offered, and a call anyway gets a
+ * note in place of the audio. */
+static void
+test_read_audio_unknown(uv_loop_t *loop)
+{
+	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char args[128];
+	struct tstate st = {0};
+	struct canned_server *srv;
+	const char *req;
+
+	CHECK(write_test_wav(wav), "audio unknown: temp wav");
+	st.loop = loop;
+	srv = canned_start(loop);
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", wav);
+	canned_tool_call(srv, "read_audio", args);
+	canned_reply(srv, final_reply);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "listen") == 0, "submit");
+	run_until_done(&st);
+
+	req = canned_last_request(srv);
+	CHECK(req != NULL &&
+	        strstr(req, "\"name\":\"read_audio\",\"desc") == NULL,
+	    "audio unknown: read_audio is not in the tool list");
+	CHECK(req != NULL && strstr(req, "audio omitted") != NULL &&
+	        strstr(req, "input_audio") == NULL,
+	    "audio unknown: a call anyway returns a note, no audio");
+	teardown(&st, srv);
+	unlink(wav);
+}
+
+/* (b1y) Anthropic has no audio block: the tool_result gets a note. */
+static void
+test_read_audio_anthropic(uv_loop_t *loop)
+{
+	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char reply[512];
+	struct tstate st = {0};
+	struct canned_server *srv;
+	const char *req;
+
+	CHECK(write_test_wav(wav), "audio anthropic: temp wav");
+	st.loop = loop;
+	st.audio = 1;
+	st.provider = CLM_PROVIDER_ANTHROPIC;
+	srv = canned_start(loop);
+	(void)snprintf(reply, sizeof(reply),
+	    "{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\","
+	    "\"content\":[{\"type\":\"tool_use\",\"id\":\"c1\",\"name\":"
+	    "\"read_audio\",\"input\":{\"path\":\"%s\"}}],\"stop_reason\":"
+	    "\"tool_use\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}",
+	    wav);
+	canned_reply(srv, reply);
+	canned_reply(srv, anth_done);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "listen") == 0, "submit");
+	run_until_done(&st);
+
+	req = canned_last_request(srv);
+	CHECK(req != NULL &&
+	        strstr(req, "[audio omitted: this API does not take audio]") !=
+	            NULL &&
+	        strstr(req, "input_audio") == NULL &&
+	        strstr(req, "UklGR") == NULL,
+	    "audio anthropic: a note in place of the audio");
+	teardown(&st, srv);
+	unlink(wav);
+}
+
+static const char openrouter_400[] =
+    "{\"error\":{\"message\":\"Provider returned error\",\"code\":400,"
+    "\"metadata\":{\"raw\":\"{\\\"error\\\":{\\\"code\\\":"
+    "\\\"invalid_parameter_error\\\",\\\"message\\\":"
+    "\\\"The audio is empty\\\"}}\",\"provider_name\":\"Alibaba\"}}}";
+
+/* (b1z) The server refuses the request that first carries audio: the
+ * audio is dropped with a note, the turn goes again, and the notice
+ * carries the upstream error from OpenRouter's metadata.raw. */
+static void
+test_refused_audio_dropped(uv_loop_t *loop)
+{
+	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char args[128];
+	struct tstate st = {0};
+	struct canned_server *srv;
+	const char *req;
+
+	CHECK(write_test_wav(wav), "refused audio: temp wav");
+	st.loop = loop;
+	st.audio = 1;
+	srv = canned_start(loop);
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", wav);
+	canned_tool_call(srv, "read_audio", args);
+	canned_reply_status(srv, 400, openrouter_400);
+	canned_reply(srv, final_reply);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "listen") == 0, "submit");
+	run_until_done(&st);
+
+	req = canned_last_request(srv);
+	CHECK(st.turn_status == 0 && canned_request_count(srv) == 3,
+	    "refused audio: the turn goes again and ends well");
+	CHECK(strstr(canned_request(srv, 1, NULL), "input_audio") != NULL,
+	    "refused audio: the first try carried the audio");
+	CHECK(req != NULL && strstr(req, "input_audio") == NULL &&
+	        strstr(req, "[audio dropped: the server refused") != NULL,
+	    "refused audio: the retry has a note, no audio");
+	CHECK(strstr(st.notice,
+	          "Provider returned error (Alibaba: The audio is empty)") !=
+	        NULL,
+	    "refused audio: notice names the upstream error");
+	CHECK(clm_agent_take_history_edited(st.agent) &&
+	        !clm_agent_take_history_edited(st.agent),
+	    "refused audio: history edit reported once");
+	teardown(&st, srv);
+	unlink(wav);
+}
+
+/* An OpenRouter error with no media to drop fails the turn and shows the
+ * upstream error. */
+static void
+test_openrouter_error_detail(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	canned_reply_status(srv, 400, openrouter_400);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "hi") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status != 0 &&
+	        strcmp(clm_agent_get_last_error(st.agent),
+	            "HTTP 400: Provider returned error (Alibaba: The audio is "
+	            "empty)") == 0,
+	    "openrouter error: upstream message shown");
+	teardown(&st, srv);
+}
 
 /* Queue an Anthropic reply that calls read_image on path. */
 static void
@@ -3647,6 +3878,60 @@ test_parse_vision(void)
 	CHECK(clm_parse_model_vision(
 	          "{\"id\":\"g\",\"capabilities\":[\"vision\"]}") == 1,
 	    "vision: model document");
+
+	static const char orouter[] =
+	    "{\"data\":[{\"id\":\"q/omni\",\"architecture\":"
+	    "{\"input_modalities\":[\"text\",\"image\",\"audio\"]}},"
+	    "{\"id\":\"d/text\",\"architecture\":"
+	    "{\"input_modalities\":[\"text\"]}}]}";
+
+	CHECK(clm_parse_models_vision_for(orouter, "q/omni") == 1 &&
+	        clm_parse_models_audio_for(orouter, "q/omni") == 1,
+	    "input_modalities: omni model takes images and audio");
+	CHECK(clm_parse_models_vision_for(orouter, "d/text") == -1 &&
+	        clm_parse_models_audio_for(orouter, "d/text") == -1,
+	    "input_modalities: text model takes neither");
+	CHECK(clm_parse_models_audio_for(orouter, "missing") == 0,
+	    "input_modalities: unlisted model is unknown");
+	CHECK(clm_parse_props_audio("{\"modalities\":{\"audio\":true}}") == 1,
+	    "audio: llama.cpp props true");
+	CHECK(clm_parse_model_audio("{\"id\":\"g\",\"capabilities\":"
+	                            "[\"completion\",\"audio\"]}") == 1,
+	    "audio: capability in a model document");
+	CHECK(clm_parse_model_audio("{\"id\":\"g\",\"capabilities\":"
+	                            "[\"multimodal\"]}") == -1,
+	    "audio: multimodal alone means images");
+}
+
+/* The first turn waits for the catalogue, which says the model takes
+ * audio: read_audio is offered with no audio key in config. */
+static void
+test_caps_wait(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	const char *post;
+
+	st.loop = loop;
+	st.context_size = 32768; /* no window probe after the catalogue */
+	srv = canned_start(loop);
+	canned_reply(srv,
+	    "{\"data\":[{\"id\":\"test-model\",\"architecture\":"
+	    "{\"input_modalities\":[\"text\",\"audio\"]}}]}");
+	canned_reply(srv, final_reply);
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_check_connection(st.agent) == 0, "caps wait: probe");
+	CHECK(clm_agent_submit(st.agent, "hi") == 0, "submit");
+	run_until_done(&st);
+
+	post = canned_request(srv, 1, NULL);
+	CHECK(strncmp(canned_request(srv, 0, NULL), "GET ", 4) == 0 &&
+	        post != NULL && strncmp(post, "POST ", 5) == 0,
+	    "caps wait: the turn went after the catalogue");
+	CHECK(post != NULL &&
+	        strstr(post, "\"name\":\"read_audio\",\"desc") != NULL,
+	    "caps wait: catalogue turns on read_audio");
+	teardown(&st, srv);
 }
 
 static void
@@ -4736,6 +5021,12 @@ test_agent_suite(void *arg)
 	test_file_upload_lost(&loop);
 	test_file_upload_cancel(&loop);
 	test_read_image_no_vision(&loop);
+	test_read_audio(&loop);
+	test_read_audio_unknown(&loop);
+	test_read_audio_anthropic(&loop);
+	test_refused_audio_dropped(&loop);
+	test_openrouter_error_detail(&loop);
+	test_caps_wait(&loop);
 	test_binary_tool_output(&loop);
 	test_bg_exec(&loop);
 	test_agent_free_during_bg_exec(&loop);

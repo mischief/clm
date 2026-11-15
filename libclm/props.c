@@ -94,8 +94,9 @@ clm_parse_model_ctx(const char *body, int64_t *ctx_out)
 	return 0;
 }
 
-int
-clm_parse_props_vision(const char *body)
+/* modalities.<key> of a /props body: 1 true, -1 false, 0 absent. */
+static int
+props_modality(const char *body, const char *key)
 {
 	json_cleanup cJSON *root = NULL;
 	cJSON *v;
@@ -104,8 +105,20 @@ clm_parse_props_vision(const char *body)
 		return 0;
 	root = cJSON_Parse(body);
 	v = cJSON_GetObjectItemCaseSensitive(
-	    cJSON_GetObjectItemCaseSensitive(root, "modalities"), "vision");
+	    cJSON_GetObjectItemCaseSensitive(root, "modalities"), key);
 	if (!cJSON_IsBool(v))
 		return 0;
 	return cJSON_IsTrue(v) ? 1 : -1;
+}
+
+int
+clm_parse_props_vision(const char *body)
+{
+	return props_modality(body, "vision");
+}
+
+int
+clm_parse_props_audio(const char *body)
+{
+	return props_modality(body, "audio");
 }

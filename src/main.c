@@ -280,7 +280,8 @@ cb_message(const struct clm_message *msg, void *user)
 	}
 }
 
-/* A compaction rewrites history, which on_message does not report. */
+/* A compaction or a dropped attachment rewrites history, which
+ * on_message does not report. */
 static void
 session_after_compact(struct cli_state *state)
 {
@@ -320,6 +321,8 @@ cb_turn_done(int status, void *user)
 {
 	struct cli_state *state = (struct cli_state *)user;
 	state->mid_reply = 0;
+	if (clm_agent_take_history_edited(state->fa.agent))
+		session_after_compact(state);
 	if (status != 0 && !state->stopping) {
 		clm_dprintf(STDERR_FILENO, "error: %s\n",
 		    clm_agent_get_last_error(state->fa.agent));
@@ -1565,6 +1568,9 @@ main(int argc, char *argv[])
 		free(state);
 		return 1;
 	}
+	/* Learn what the model takes before the first turn; the turn waits
+	 * for the answer. */
+	(void)clm_agent_check_connection(state->fa.agent);
 	if (!TAILQ_EMPTY(&drestore)) {
 		if (clm_agent_restore_history(state->fa.agent, &drestore) < 0)
 			clm_dprintf(STDERR_FILENO,

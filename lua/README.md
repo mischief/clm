@@ -63,14 +63,17 @@ agent by hand.
   - `model`, `api_key`, `system_prompt`, `effort`, `context_size`,
     `max_iterations`.
   - `stream`: default true.
+  - `audio`: whether the model takes audio. Unset, it comes from the
+    config's `audio` key. Only with `true` is `read_audio` offered and
+    audio sent.
   - `tools`: built-in tools to add, from `"shell"`, `"bg"` and
     `"monitor"`.
   - `cache_system`: with the `openai-responses` provider, mark the end
     of the system prompt as a cache breakpoint, so agents that share
     it read it from the cache instead of writing it again.
   - `builtins`: `false` drops the file tools every agent has
-    (`read_file`, `write_file`, `list_dir`, `read_image`); a list keeps
-    only the ones named.
+    (`read_file`, `write_file`, `list_dir`, `read_image`,
+    `read_audio`); a list keeps only the ones named.
   - `permission`: `"allow"`, `"deny"` (default) or
     `function(name, args, reason)` that returns true to allow. `"allow"`
     still denies a call that a `pre_tool` hook asked about.

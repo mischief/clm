@@ -33,6 +33,8 @@ static const char *default_system_prompt =
     "answer, reply directly without using tools.";
 
 /* Minimum spacing between injected "current time" context updates. */
+/* How long a first turn waits for the capability probes. */
+#define CLM_CAPS_WAIT_MS 3000
 #define CLM_TIME_STAMP_INTERVAL 600 /* seconds (10 minutes) */
 #define CLM_GATE_DENY_LIMIT 3       /* hook denials that end a turn */
 
@@ -600,6 +602,7 @@ clm_agent_new(const struct clm_cfg *cfg, struct clm_host *host,
 	if (cfg->context_size > 0)
 		agent->ctx_max = cfg->context_size;
 	agent->vision = agent->vision_cfg = cfg->vision;
+	agent->audio = agent->audio_cfg = cfg->audio;
 	agent->file_uploads_cfg = cfg->file_uploads;
 	agent->file_uploads = agent_wants_file_uploads(agent);
 	if (cfg->autocompact_pct > 0)
@@ -693,6 +696,9 @@ clm_agent_free(struct clm_agent *agent)
 	if (agent->compact_rl_timer != NULL && agent->host != NULL &&
 	    agent->host->timer_cancel != NULL)
 		agent->host->timer_cancel(agent->compact_rl_timer);
+	if (agent->caps_timer != NULL && agent->host != NULL &&
+	    agent->host->timer_cancel != NULL)
+		agent->host->timer_cancel(agent->caps_timer);
 	clm_ratelimit_free(agent->llm_rl);
 	free(agent);
 }
@@ -824,6 +830,18 @@ clm_agent_take_mid_chain_compact_started(struct clm_agent *agent)
 }
 
 bool
+clm_agent_take_history_edited(struct clm_agent *agent)
+{
+	bool edited;
+
+	if (agent == NULL)
+		return false;
+	edited = agent->history_edited;
+	agent->history_edited = false;
+	return edited;
+}
+
+bool
 clm_agent_take_mid_chain_compact_succeeded(struct clm_agent *agent)
 {
 	bool succeeded;
@@ -845,6 +863,33 @@ agent_busy(const struct clm_agent *agent)
 	return agent->state == CLM_STATE_THINKING ||
 	    agent->state == CLM_STATE_CALLING_TOOL ||
 	    agent->state == CLM_STATE_RATE_LIMITED;
+}
+
+static void
+on_caps_timer(void *arg)
+{
+	struct clm_agent *agent = arg;
+
+	agent->caps_timer = NULL;
+	clm_agent_start_turn(agent);
+}
+
+/*
+ * Send the first turn to a model only after the probes that learn what it
+ * takes have answered, or CLM_CAPS_WAIT_MS has passed. The tool list is
+ * fixed at that first request, so it has to know.
+ */
+static void
+agent_begin_turn(struct clm_agent *agent)
+{
+	if (!agent->caps_frozen && !LIST_EMPTY(&agent->probes) &&
+	    agent->host->timer_set != NULL &&
+	    agent->host->timer_set(agent->host->ctx, CLM_CAPS_WAIT_MS,
+	        on_caps_timer, agent, &agent->caps_timer) == 0 &&
+	    agent->caps_timer != NULL)
+		return;
+	agent->caps_timer = NULL;
+	clm_agent_start_turn(agent);
 }
 
 int
@@ -930,7 +975,7 @@ clm_agent_submit(struct clm_agent *agent, const char *prompt)
 	if (agent->cb_on_state)
 		agent->cb_on_state(agent->state, agent->cb_user);
 
-	clm_agent_start_turn(agent);
+	agent_begin_turn(agent);
 
 	return 0;
 }
@@ -1403,6 +1448,61 @@ extract_message_content(cJSON *parsed)
 }
 
 /*
+ * The useful text of an error body: {"error":{"message":...}}, the shape
+ * most OpenAI-compatible servers use. A router such as OpenRouter puts the
+ * upstream provider's own error in error.metadata.raw and says only
+ * "Provider returned error" in message, so the raw error is added. Returns
+ * a malloc'd string, or NULL when the body is not that shape.
+ */
+static char *
+http_error_detail(const char *body)
+{
+	json_cleanup cJSON *root = NULL;
+	json_cleanup cJSON *inner_root = NULL;
+	const cJSON *err, *meta;
+	const char *msg, *raw, *prov, *inner = NULL;
+	char *out = NULL;
+
+	if (body == NULL || body[0] == '\0')
+		return NULL;
+	root = cJSON_Parse(body);
+	err = cJSON_GetObjectItemCaseSensitive(root, "error");
+	msg = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(err, "message"));
+	if (msg == NULL)
+		return NULL;
+	meta = cJSON_GetObjectItemCaseSensitive(err, "metadata");
+	raw =
+	    cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(meta, "raw"));
+	prov = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(meta, "provider_name"));
+	if (raw != NULL) {
+		const cJSON *ie;
+
+		inner_root = cJSON_Parse(raw);
+		ie = cJSON_GetObjectItemCaseSensitive(inner_root, "error");
+		inner = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(ie, "message"));
+		if (inner == NULL)
+			inner = cJSON_GetStringValue(ie);
+		if (inner == NULL)
+			inner = cJSON_GetStringValue(
+			    cJSON_GetObjectItemCaseSensitive(
+			        inner_root, "message"));
+		if (inner == NULL && inner_root == NULL)
+			inner = raw; /* not JSON: the text itself */
+	}
+	if (inner != NULL && inner[0] != '\0' && strcmp(inner, msg) != 0) {
+		if (asprintf(&out, "%s (%s: %.300s)", msg,
+		        prov != NULL ? prov : "upstream", inner) < 0)
+			out = NULL;
+	} else {
+		out = strdup(msg);
+	}
+	return out;
+}
+
+/*
  * Turn an HTTP error response into the useful diagnostic exposed by normal
  * completion requests.  Compaction is a separate one-shot request, but it
  * can fail for precisely the same provider-side reasons (especially context
@@ -1412,21 +1512,8 @@ static void
 format_http_error(
     const struct clm_http_response *resp, int status, char *buf, size_t bufsz)
 {
-	const char *detail = NULL;
-	json_cleanup cJSON *errjson = NULL;
-
-	if (resp != NULL && resp->body != NULL && resp->body[0] != '\0') {
-		errjson = cJSON_Parse(resp->body);
-		if (errjson != NULL) {
-			cJSON *err =
-			    cJSON_GetObjectItemCaseSensitive(errjson, "error");
-			cJSON *msg = cJSON_IsObject(err)
-			    ? cJSON_GetObjectItemCaseSensitive(err, "message")
-			    : NULL;
-			if (cJSON_IsString(msg) && msg->valuestring != NULL)
-				detail = msg->valuestring;
-		}
-	}
+	autofree char *detail =
+	    resp != NULL ? http_error_detail(resp->body) : NULL;
 
 	if (detail != NULL)
 		(void)snprintf(buf, bufsz, "HTTP %d: %s", status, detail);
@@ -2124,8 +2211,10 @@ history_has_images(const struct clm_history *h)
 
 	TAILQ_FOREACH(m, h, entries)
 	{
-		if (m->n_attachments > 0)
-			return true;
+		for (size_t i = 0; i < m->n_attachments; i++)
+			if (strncmp(
+			        m->attachments[i].media_type, "image/", 6) == 0)
+				return true;
 	}
 	return false;
 }
@@ -2142,31 +2231,12 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 	clm_debug("status=%d streaming=%d", status, turn->streaming);
 
 	if (status != 200) {
-		char buf[256];
-		const char *detail = NULL;
-		json_cleanup cJSON *errjson = NULL;
-
-		/* Most OpenAI-compatible backends put the actually useful
-		 * text in {"error":{"message":...}} on a non-2xx response
-		 * (e.g. "model not found: X") -- surface that instead of a
-		 * bare status code, which tells you nothing actionable.
-		 * Falls back to a raw body snippet if it's not that shape
-		 * (or not JSON at all), and to the bare code if the body is
-		 * empty or unparseable. */
-		if (resp != NULL && resp->body != NULL) {
-			errjson = cJSON_Parse(resp->body);
-			if (errjson != NULL) {
-				cJSON *err = cJSON_GetObjectItemCaseSensitive(
-				    errjson, "error");
-				cJSON *msg = cJSON_IsObject(err)
-				    ? cJSON_GetObjectItemCaseSensitive(
-				          err, "message")
-				    : NULL;
-				if (cJSON_IsString(msg) &&
-				    msg->valuestring != NULL)
-					detail = msg->valuestring;
-			}
-		}
+		char buf[512];
+		/* The server's own words (e.g. "model not found: X") say more
+		 * than a bare status code. Falls back to a raw body snippet,
+		 * and to the bare code when the body is empty. */
+		autofree char *detail =
+		    resp != NULL ? http_error_detail(resp->body) : NULL;
 
 		/* Ollama's signature for "this model has no tool-calling
 		 * template": a plain-text 400 body, no JSON envelope, e.g.
@@ -2254,6 +2324,34 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 				    "model does not support tool calls; "
 				    "continuing without tools",
 				    agent->cb_user);
+			clm_agent_start_turn(agent);
+			return;
+		}
+
+		/*
+		 * Media added since the last assistant message has never been
+		 * accepted by the server. When it refuses the request, that
+		 * media is the likely cause, and it would make every later
+		 * request fail too. Drop it, leave a note, and send again
+		 * once; a second failure finds no media to drop.
+		 */
+		if ((status == 400 || status == 413) &&
+		    clm_history_drop_recent_attachments(&agent->history) > 0) {
+			char note[512];
+
+			(void)snprintf(note, sizeof(note),
+			    "the server refused media from this turn (HTTP "
+			    "%d%s%s); dropped it and sent again",
+			    status, detail != NULL ? ": " : "",
+			    detail != NULL ? detail : "");
+			agent->history_edited = true;
+			clm_agent_chain_reset(agent);
+			clm_files_clear(agent);
+			if (resp)
+				clm_http_response_free(resp);
+			clm_async_turn_free(turn);
+			if (agent->cb_on_notice)
+				agent->cb_on_notice(note, agent->cb_user);
 			clm_agent_start_turn(agent);
 			return;
 		}
@@ -2665,6 +2763,29 @@ agent_learn_vision(struct clm_agent *agent, int vision)
 		agent->vision = vision;
 }
 
+/* The same for audio input. */
+static void
+agent_learn_audio(struct clm_agent *agent, int audio)
+{
+	if (agent->audio_cfg == 0 && audio != 0)
+		agent->audio = audio;
+}
+
+/*
+ * A probe callback is done. When the last probe ends while a turn waits on
+ * them, send that turn now. Call it after any probe the callback chains.
+ */
+static void
+caps_settled(struct clm_agent *agent)
+{
+	if (agent == NULL || agent->caps_timer == NULL ||
+	    !LIST_EMPTY(&agent->probes))
+		return;
+	agent->host->timer_cancel(agent->caps_timer);
+	agent->caps_timer = NULL;
+	clm_agent_start_turn(agent);
+}
+
 /* GET /props completed: parse llama.cpp context info; ignore failures (the
  * feature is best-effort and only meaningful for llama.cpp backends). */
 static void
@@ -2683,12 +2804,14 @@ props_success_cb(struct clm_http_response *resp, void *user)
 		agent->backend = CLM_BACKEND_LLAMACPP; /* /props => llama.cpp */
 		agent->ctx_max = ctx;
 		agent_learn_vision(agent, clm_parse_props_vision(resp->body));
+		agent_learn_audio(agent, clm_parse_props_audio(resp->body));
 	} else {
 		/* Not llama.cpp: ask the backend about the model instead. */
 		clm_agent_fetch_model_meta(agent);
 	}
 	if (resp)
 		clm_http_response_free(resp);
+	caps_settled(agent);
 }
 
 /* No /props at all. The model document is the remaining source. */
@@ -2701,6 +2824,7 @@ props_error_cb(int error_code, const char *error_msg, void *user)
 	(void)error_msg;
 	if (agent != NULL)
 		clm_agent_fetch_model_meta(agent);
+	caps_settled(agent);
 }
 
 /* The model document is the last source; a failure leaves ctx unknown. */
@@ -2709,7 +2833,7 @@ model_meta_error_cb(int error_code, const char *error_msg, void *user)
 {
 	(void)error_code;
 	(void)error_msg;
-	(void)agent_probe_done(user);
+	caps_settled(agent_probe_done(user));
 }
 
 /*
@@ -2741,9 +2865,11 @@ model_meta_success_cb(struct clm_http_response *resp, void *user)
 		if (clm_parse_model_ctx(resp->body, &ctx) == 0)
 			agent->ctx_max = ctx;
 		agent_learn_vision(agent, clm_parse_model_vision(resp->body));
+		agent_learn_audio(agent, clm_parse_model_audio(resp->body));
 	}
 	if (resp)
 		clm_http_response_free(resp);
+	caps_settled(agent);
 }
 
 /*
@@ -2804,9 +2930,12 @@ health_success_cb(struct clm_http_response *resp, void *user)
 	}
 	if (status >= 200 && status < 300 && resp != NULL &&
 	    resp->body != NULL && agent->llm != NULL &&
-	    agent->llm->model != NULL)
+	    agent->llm->model != NULL) {
 		agent_learn_vision(agent,
 		    clm_parse_models_vision_for(resp->body, agent->llm->model));
+		agent_learn_audio(agent,
+		    clm_parse_models_audio_for(resp->body, agent->llm->model));
+	}
 	/* The window drives compaction, not just the gauge, so learn it even
 	 * when no UI is listening for connection events. */
 	if (agent->ctx_max == 0 && status >= 200 && status < 300) {
@@ -2825,6 +2954,7 @@ health_success_cb(struct clm_http_response *resp, void *user)
 	}
 	if (resp)
 		clm_http_response_free(resp);
+	caps_settled(agent);
 }
 
 static void
@@ -3029,6 +3159,17 @@ clm_agent_cancel(struct clm_agent *agent)
 	 * keypress instead of once per actual cancel. */
 	if (agent->cancelling)
 		return -EALREADY;
+
+	/* Waiting for the capability probes: nothing was sent yet. */
+	if (agent->caps_timer != NULL) {
+		agent->host->timer_cancel(agent->caps_timer);
+		agent->caps_timer = NULL;
+		agent->state = CLM_STATE_COMPLETE;
+		if (agent->cb_on_state)
+			agent->cb_on_state(agent->state, agent->cb_user);
+		agent_turn_done(agent, -ECANCELED);
+		return 0;
+	}
 
 	/*
 	 * Parked waiting out a rate limit. Nothing is in flight to abort, so
@@ -3243,6 +3384,46 @@ clm_agent_restore_history(struct clm_agent *agent, const struct clm_history *h)
 	return 0;
 }
 
+/*
+ * Why the model in cfg cannot take over this conversation, or NULL. Audio
+ * needs a model known to take audio. Images are refused only by a model
+ * known not to take them, as when they are sent. Returns a malloc'd string.
+ */
+static char *
+switch_blocker(const struct clm_agent *agent, const struct clm_cfg *cfg)
+{
+	const struct clm_message *m;
+	bool audio = false, image = false;
+	const char *model = cfg->model != NULL ? cfg->model : "the new model";
+	char *why = NULL;
+
+	TAILQ_FOREACH(m, &agent->history, entries)
+	{
+		for (size_t i = 0; i < m->n_attachments; i++) {
+			if (strncmp(
+			        m->attachments[i].media_type, "audio/", 6) == 0)
+				audio = true;
+			else
+				image = true;
+		}
+	}
+	if (audio && cfg->audio <= 0) {
+		if (asprintf(&why,
+		        "this conversation holds audio, and %s is not known "
+		        "to take audio (set audio = true for it in "
+		        "config.lua, or start a new session)",
+		        model) < 0)
+			why = NULL;
+	} else if (image && cfg->vision < 0) {
+		if (asprintf(&why,
+		        "this conversation holds images, and %s does not take "
+		        "images (start a new session)",
+		        model) < 0)
+			why = NULL;
+	}
+	return why;
+}
+
 int
 clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 {
@@ -3264,6 +3445,15 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 	    agent->state == CLM_STATE_CALLING_TOOL ||
 	    agent->state == CLM_STATE_RATE_LIMITED)
 		return -EBUSY;
+
+	{
+		autofree char *why = switch_blocker(agent, cfg);
+
+		if (why != NULL) {
+			clm_agent_set_error(agent, why);
+			return -EOPNOTSUPP;
+		}
+	}
 
 	new_url = strdup(cfg->base_url);
 	new_key = strdup(cfg->api_key != NULL ? cfg->api_key : "");
@@ -3304,6 +3494,8 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 	 * unless the new model/provider supplies an explicit override. */
 	agent->ctx_max = cfg->context_size > 0 ? cfg->context_size : 0;
 	agent->vision = agent->vision_cfg = cfg->vision;
+	agent->audio = agent->audio_cfg = cfg->audio;
+	agent->caps_frozen = false;
 	agent->autocompact_pct =
 	    cfg->autocompact_pct > 0 ? cfg->autocompact_pct : 0;
 	/* File ids belong to one account's workspace. */
@@ -3620,6 +3812,11 @@ clm_agent_start_turn(struct clm_agent *agent)
 	size_t msgs_in_history;
 
 	agent_flush_pending_notify(agent);
+	if (!agent->caps_frozen) {
+		agent->schema_vision = agent->vision;
+		agent->schema_audio = agent->audio;
+		agent->caps_frozen = true;
+	}
 
 	/* The server's copy of a chain holds the old parts. */
 	if (agent->prompt_parts_changed) {

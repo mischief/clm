@@ -69,10 +69,10 @@ CLM_API void clm_tool_result_free(struct clm_tool_result *r);
  * rather than plain text (see clm/compress.h); always false unless an
  * embedder installed a compressor via clm_agent_set_compressor().
  */
-/* An image that goes with a message. data holds the raw file bytes, not
- * base64. */
+/* An image or audio file that goes with a message. data holds the raw
+ * file bytes, not base64. */
 struct clm_attachment {
-	char *media_type; /* e.g. "image/png" */
+	char *media_type; /* e.g. "image/png" or "audio/wav" */
 	uint8_t *data;
 	size_t len;
 };
@@ -122,9 +122,10 @@ CLM_API struct clm_message *clm_history_add_assistant_tool_calls(
     struct clm_history *h);
 
 /*
- * Attach a copy of an image to a message. The request JSON sends it after
- * the text as an OpenAI "image_url" part with a data URL; each provider
- * converts that part. Returns 0 or -ENOMEM.
+ * Attach a copy of an image or audio file to a message. The request JSON
+ * sends it after the text: an image as an OpenAI "image_url" part with a
+ * data URL, audio as an "input_audio" part. Each provider converts these
+ * parts. Returns 0 or -ENOMEM.
  */
 CLM_API int clm_message_add_attachment(struct clm_message *m,
     const char *media_type, const uint8_t *data, size_t len);
@@ -166,6 +167,14 @@ CLM_API int clm_history_supersede_tool(
  * -EINVAL/-ENOMEM.
  */
 CLM_API int clm_history_repair_dangling_tool_calls(struct clm_history *h);
+
+/*
+ * Drop the images and audio of every message after the last assistant
+ * message: the media no server reply has accepted yet. A message with
+ * plain content gets a note in place of each one. Returns the number
+ * dropped, or -ENOMEM.
+ */
+CLM_API int clm_history_drop_recent_attachments(struct clm_history *h);
 
 /* Attach a tool call to an assistant message. Returns the call or NULL. */
 CLM_API struct clm_tool_call *clm_message_add_tool_call(

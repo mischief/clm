@@ -226,6 +226,10 @@ enum clm_tool_flags {
 	/* The tool returns images. It is not advertised to a model known not
 	 * to take them (see clm_cfg.vision). */
 	CLM_TOOL_VISION = 1 << 4,
+
+	/* The tool returns audio. It is advertised only to a model known to
+	 * take audio (see clm_cfg.audio). */
+	CLM_TOOL_AUDIO = 1 << 5,
 };
 
 /*
@@ -357,6 +361,12 @@ struct clm_cfg {
 	 * api.anthropic.com. An image whose upload fails goes inline.
 	 */
 	int file_uploads;
+
+	/*
+	 * Whether the model takes audio: 1 yes, -1 no, 0 unknown. Few models
+	 * do, so clm sends audio only on 1, from here or from the server.
+	 */
+	int audio;
 };
 
 /*
@@ -570,6 +580,14 @@ CLM_API bool clm_agent_take_mid_chain_compact_succeeded(
     struct clm_agent *agent);
 
 /*
+ * True (once) when the agent changed earlier messages in place: the server
+ * refused a request, so it dropped the media added since the last assistant
+ * message and sent it again. on_message does not report this; rewrite a
+ * session log from clm_agent_get_history(). Consuming (clears on read).
+ */
+CLM_API bool clm_agent_take_history_edited(struct clm_agent *agent);
+
+/*
  * True if the agent's last known context usage is at/above the autocompact
  * threshold (a fixed percentage of ctx_max when known, else a fixed
  * absolute token count -- see the definition in agent.c for the exact calc
@@ -655,10 +673,13 @@ CLM_API int clm_agent_cancel(struct clm_agent *agent);
  * clm_agent_free + clm_agent_new, needed only when the system prompt or
  * tool set also changes -- see clm-config(5)'s agents vs. models split).
  * Safe to call between turns; returns -EBUSY if one is in flight.
+ * Returns -EOPNOTSUPP, with the reason in clm_agent_get_last_error(), when
+ * the history holds audio and the new model is not known to take audio
+ * (cfg->audio), or holds images and the new model takes none (cfg->vision).
  *
- * Only cfg->base_url, api_key, provider, model, context_size,
- * autocompact_pct, rate_tokens_per_sec, and rate_burst are read; the rest
- * of *cfg (system_prompt, tools, max_iterations, ...) is ignored, since
+ * Only cfg->base_url, api_key, provider, model, context_size, vision,
+ * audio, autocompact_pct, rate_tokens_per_sec, and rate_burst are read; the
+ * rest of *cfg (system_prompt, tools, max_iterations, ...) is ignored, since
  * this only ever changes the connection, not the agent's behaviour.
  * cfg->base_url is the full chat completions URL (e.g.
  * "http://host/v1/chat/completions"). cfg->api_key may be NULL for
@@ -849,6 +870,23 @@ CLM_API void clm_tool_complete_image(struct clm_tool_invocation *inv,
  * completes with the text and a note in place of the image.
  */
 CLM_API void clm_tool_complete_image_base64(struct clm_tool_invocation *inv,
+    const char *text, const char *b64, size_t b64len);
+
+/*
+ * Complete with text and one audio file: WAV, MP3, FLAC, Ogg or AIFF, by
+ * media type ("audio/wav", "audio/mpeg", ...). The audio goes to the model
+ * only when it is known to take audio; otherwise the text gets a note in
+ * its place. data is copied before this returns.
+ */
+CLM_API void clm_tool_complete_audio(struct clm_tool_invocation *inv,
+    const char *text, const char *media_type, const uint8_t *data, size_t len);
+
+/*
+ * Complete with text and one audio file given as padded base64. The type
+ * comes from its bytes. Bad data, an unknown type or audio over 20 MiB
+ * completes with the text and a note in place of the audio.
+ */
+CLM_API void clm_tool_complete_audio_base64(struct clm_tool_invocation *inv,
     const char *text, const char *b64, size_t b64len);
 CLM_API void clm_tool_fail(struct clm_tool_invocation *inv, const char *msg);
 
