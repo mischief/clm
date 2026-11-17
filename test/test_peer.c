@@ -31,6 +31,7 @@
 
 static int delivered;
 static char last_text[256];
+static size_t last_len;
 
 static void
 on_peer_msg(const char *from, const char *name, const char *text, void *user)
@@ -39,6 +40,7 @@ on_peer_msg(const char *from, const char *name, const char *text, void *user)
 	(void)name;
 	(void)user;
 	delivered++;
+	last_len = text ? strlen(text) : 0;
 	(void)snprintf(last_text, sizeof(last_text), "%s", text ? text : "");
 }
 
@@ -53,6 +55,7 @@ send_and_ack(
 	struct sockaddr_un sa;
 	struct pollfd pfd;
 	ssize_t n;
+	size_t off, len_line;
 	int fd, i;
 
 	ack[0] = '\0';
@@ -66,10 +69,24 @@ send_and_ack(
 		(void)close(fd);
 		return -errno;
 	}
-	if (write(fd, line, strlen(line)) < 0) {
-		(void)close(fd);
-		return -errno;
+	/* The line can exceed the socket buffer, and the recipient reads only
+	 * while the loop runs, so step it between partial writes. */
+	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
+	for (off = 0, len_line = strlen(line), i = 0;
+	    off < len_line && i < 2000; i++) {
+		ssize_t w = write(fd, line + off, len_line - off);
+
+		if (w > 0) {
+			off += (size_t)w;
+			continue;
+		}
+		if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+			break; /* the recipient stopped reading; read its answer
+			        */
+		uv_run(loop, UV_RUN_NOWAIT);
+		(void)poll(NULL, 0, 1);
 	}
+	(void)fcntl(fd, F_SETFL, 0);
 	(void)shutdown(fd, SHUT_WR);
 
 	for (i = 0; i < 500; i++) {
@@ -87,12 +104,17 @@ send_and_ack(
 	return 0;
 }
 
+/* Child exit codes for the results send_text checks. */
+static const int send_codes[] = {0, 1, -ENOENT, -EEXIST, -EMSGSIZE};
+#define SEND_CODE_OTHER 5
+
 /*
  * clm_peer_send blocks for the ack, so a child calls it while this process
  * steps the loop. With list set, the child checks clm_peer_list instead.
+ * Returns the child's clm_peer_send result, or -EIO for any other result.
  */
 static int
-send_api(uv_loop_t *loop, const char *target, int list)
+send_text(uv_loop_t *loop, const char *target, const char *text, int list)
 {
 	char to[64], err[128];
 	pid_t pid;
@@ -103,19 +125,25 @@ send_api(uv_loop_t *loop, const char *target, int list)
 		return -errno;
 	if (pid == 0) {
 		char *peers;
-		int r;
+		int r, k;
 
+		/* The default action: a SIGPIPE must not reach the sender. */
+		(void)signal(SIGPIPE, SIG_DFL);
 		if (list) {
 			peers = clm_peer_list();
 			_exit(peers != NULL && strstr(peers, target) != NULL
 			        ? 0
-			        : 1);
+			        : SEND_CODE_OTHER);
 		}
-		r = clm_peer_send(target, "api", "t", "via api", to, sizeof(to),
-		    err, sizeof(err));
-		_exit(r == 0 && strcmp(to, "testpeer") == 0 ? 0
-		        : r == -ENOENT                      ? 2
-		                                            : 1);
+		r = clm_peer_send(
+		    target, "api", "t", text, to, sizeof(to), err, sizeof(err));
+		if (r == 0 && strcmp(to, "testpeer") != 0)
+			_exit(SEND_CODE_OTHER);
+		for (k = 0;
+		    k < (int)(sizeof(send_codes) / sizeof(send_codes[0])); k++)
+			if (send_codes[k] == r)
+				_exit(k);
+		_exit(SEND_CODE_OTHER);
 	}
 	for (i = 0; i < 2000; i++) {
 		if (waitpid(pid, &st, WNOHANG) == pid)
@@ -128,9 +156,15 @@ send_api(uv_loop_t *loop, const char *target, int list)
 		(void)waitpid(pid, &st, 0);
 		return -ETIMEDOUT;
 	}
-	if (!WIFEXITED(st))
+	if (!WIFEXITED(st) || WEXITSTATUS(st) >= SEND_CODE_OTHER)
 		return -EIO;
-	return WEXITSTATUS(st) == 0 ? 0 : WEXITSTATUS(st) == 2 ? -ENOENT : -EIO;
+	return send_codes[WEXITSTATUS(st)];
+}
+
+static int
+send_api(uv_loop_t *loop, const char *target, int list)
+{
+	return send_text(loop, target, "via api", list);
 }
 
 static char *
@@ -156,8 +190,8 @@ test_peer(void *arg)
 	struct clm_host *host = NULL;
 	struct clm_agent *agent = NULL;
 	struct clm_peer *peer = NULL;
-	char *line;
-	int i, accepted = 0;
+	char *line, *big;
+	int i, n, accepted = 0;
 
 	CHECK(mkdtemp(dir) != NULL, "temp runtime dir");
 	(void)setenv("XDG_RUNTIME_DIR", dir, 1);
@@ -208,6 +242,41 @@ test_peer(void *arg)
 	CHECK(strcmp(last_text, "via api") == 0, "clm_peer_send text intact");
 	CHECK(send_api(loop, "nobody", 0) == -ENOENT, "unknown target");
 	CHECK(send_api(loop, "testpeer", 1) == 0, "clm_peer_list sees it");
+
+	/* Escaping grows these past the raw text limit on the wire. */
+	big = malloc(8194);
+	CHECK(big != NULL, "allocate a long message");
+	memset(big, '\n', 5000);
+	big[5000] = '\0';
+	n = delivered;
+	CHECK(send_text(loop, "testpeer", big, 0) == 0,
+	    "a message of newlines is accepted");
+	CHECK(delivered == n + 1 && last_len == 5000,
+	    "the newlines arrive intact");
+	memset(big, 1, 8192);
+	big[8192] = '\0';
+	CHECK(send_text(loop, "testpeer", big, 0) == 0,
+	    "a message of control bytes at the limit is accepted");
+	CHECK(delivered == n + 2 && last_len == 8192,
+	    "the control bytes arrive intact");
+	memset(big, 'x', 8193);
+	big[8193] = '\0';
+	CHECK(send_text(loop, "testpeer", big, 0) == -EMSGSIZE,
+	    "a message over the limit is refused before sending");
+	free(big);
+
+	/* A line longer than the recipient's buffer must not crash it. */
+	big = malloc(70000);
+	CHECK(big != NULL, "allocate an oversized line");
+	memset(big, 'x', 69998);
+	big[69998] = '\n';
+	big[69999] = '\0';
+	CHECK(send_and_ack(loop, sock, big, ack, sizeof(ack)) == 0,
+	    "send an oversized line");
+	CHECK(strstr(ack, "malformed") != NULL, "an oversized line is refused");
+	free(big);
+	CHECK(send_api(loop, "testpeer", 0) == 0,
+	    "the recipient still works after an oversized line");
 
 	/* Let the turns the deliveries started fail and unwind: freeing the
 	 * agent under an in-flight request leaks it. */

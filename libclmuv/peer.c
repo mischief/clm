@@ -34,10 +34,17 @@
 #include "fileio.h"
 #include "banned.h"
 
-/* Longest message a peer may deliver. */
+/* Longest message text a peer may deliver. */
 #define PEER_MSG_MAX 8192
+/*
+ * Longest encoded line. JSON escaping writes a control byte as \uXXXX, so
+ * the text can grow six times; the rest covers the other fields.
+ */
+#define PEER_LINE_MAX (6 * PEER_MSG_MAX + 2048)
 #define PEER_SEND_TIMEOUT_MS 250
 #define PEER_ACK_TIMEOUT_MS 1000
+/* A sender that does not half-close in this time is dropped. */
+#define PEER_CONN_TIMEOUT_MS 5000
 
 struct clm_peer {
 	struct clm_agent *agent;
@@ -49,6 +56,7 @@ struct clm_peer {
 	char meta_path[320];
 	char id[64];
 	char name[64];
+	struct peer_conn *conns; /* open connections, closed by free */
 	clm_peer_msg_cb cb;
 	void *cb_user;
 };
@@ -123,19 +131,53 @@ deliver(
 	(void)clm_agent_notify(p->agent, framed);
 }
 
+/*
+ * One accepted connection. It owns two handles, the pipe and its timeout
+ * timer, and is freed when both have closed.
+ */
 struct peer_conn {
 	uv_pipe_t pipe;
+	uv_timer_t timer;
 	uv_write_t wreq;
-	struct clm_peer *peer;
-	char buf[PEER_MSG_MAX + 512];
+	struct clm_peer *peer; /* NULL once the peer is freed */
+	struct peer_conn *next;
+	int open_handles;
+	bool handled; /* the line was parsed and the answer started */
+	bool closing;
 	size_t len;
 	char ack[160];
+	char buf[PEER_LINE_MAX + 1];
 };
 
 static void
 conn_closed(uv_handle_t *h)
 {
-	free(h->data);
+	struct peer_conn *c = h->data;
+
+	if (--c->open_handles == 0)
+		free(c);
+}
+
+static void
+conn_close(struct peer_conn *c)
+{
+	if (c->closing)
+		return;
+	c->closing = true;
+	if (c->peer != NULL) {
+		for (struct peer_conn **pp = &c->peer->conns; *pp != NULL;
+		    pp = &(*pp)->next) {
+			if (*pp == c) {
+				*pp = c->next;
+				break;
+			}
+		}
+		c->peer = NULL;
+	}
+	(void)uv_read_stop((uv_stream_t *)&c->pipe);
+	(void)uv_timer_stop(&c->timer);
+	uv_close((uv_handle_t *)&c->pipe, conn_closed);
+	uv_close((uv_handle_t *)&c->timer, conn_closed);
 }
 
 static void
@@ -181,11 +223,35 @@ conn_handle(struct peer_conn *c)
 static void
 conn_after_write(uv_write_t *req, int status)
 {
-	struct peer_conn *c = req->data;
-
 	(void)status;
-	if (!uv_is_closing((uv_handle_t *)&c->pipe))
-		uv_close((uv_handle_t *)&c->pipe, conn_closed);
+	conn_close(req->data);
+}
+
+/*
+ * Answer the line read so far, once. Reading stops first: with the buffer
+ * full, libuv would call conn_read again with UV_ENOBUFS, and a second
+ * uv_write on the same request while the first is in flight corrupts it.
+ */
+static void
+conn_respond(struct peer_conn *c)
+{
+	uv_buf_t out;
+
+	if (c->handled || c->closing || c->peer == NULL)
+		return;
+	c->handled = true;
+	(void)uv_read_stop((uv_stream_t *)&c->pipe);
+	(void)uv_timer_stop(&c->timer);
+	if (c->len == 0) {
+		conn_close(c);
+		return;
+	}
+	conn_handle(c);
+	out = uv_buf_init(c->ack, (unsigned int)strlen(c->ack));
+	c->wreq.data = c;
+	if (uv_write(&c->wreq, (uv_stream_t *)&c->pipe, &out, 1,
+	        conn_after_write) != 0)
+		conn_close(c);
 }
 
 static void
@@ -201,19 +267,13 @@ conn_read(uv_stream_t *s, ssize_t nread, const uv_buf_t *buf)
 		if (c->len < sizeof(c->buf) - 1)
 			return; /* wait for EOF, the sender half-closes */
 	}
-	if (c->len > 0) {
-		uv_buf_t out;
+	conn_respond(c);
+}
 
-		conn_handle(c);
-		out = uv_buf_init(c->ack, strlen(c->ack));
-		c->wreq.data = c;
-		if (out.len > 0 &&
-		    uv_write(&c->wreq, (uv_stream_t *)&c->pipe, &out, 1,
-		        conn_after_write) == 0)
-			return; /* conn_after_write closes */
-	}
-	if (!uv_is_closing((uv_handle_t *)s))
-		uv_close((uv_handle_t *)s, conn_closed);
+static void
+conn_timeout(uv_timer_t *t)
+{
+	conn_close(t->data);
 }
 
 static void
@@ -233,11 +293,20 @@ on_connection(uv_stream_t *server, int status)
 		return;
 	}
 	c->pipe.data = c;
-	if (uv_accept(server, (uv_stream_t *)&c->pipe) != 0) {
+	c->open_handles = 1;
+	if (uv_timer_init(p->loop, &c->timer) != 0) {
 		uv_close((uv_handle_t *)&c->pipe, conn_closed);
 		return;
 	}
-	(void)uv_read_start((uv_stream_t *)&c->pipe, conn_alloc, conn_read);
+	c->timer.data = c;
+	c->open_handles = 2;
+	c->next = p->conns;
+	p->conns = c;
+	if (uv_accept(server, (uv_stream_t *)&c->pipe) != 0 ||
+	    uv_timer_start(&c->timer, conn_timeout, PEER_CONN_TIMEOUT_MS, 0) !=
+	        0 ||
+	    uv_read_start((uv_stream_t *)&c->pipe, conn_alloc, conn_read) != 0)
+		conn_close(c);
 }
 
 /* ------------------------------------------------------------------ */
@@ -507,10 +576,6 @@ send_message(const char *dir, const char *self_id, const char *want,
 	err[0] = '\0';
 	if (strlen(text) > PEER_MSG_MAX)
 		return -EMSGSIZE;
-	target = resolve_target(dir, self_id, want, &hits);
-	if (target == NULL)
-		return hits == 0 ? -ENOENT : -EEXIST;
-	(void)snprintf(to, tolen, "%s", target);
 	msg = cJSON_CreateObject();
 	if (msg == NULL)
 		return -ENOMEM;
@@ -521,6 +586,13 @@ send_message(const char *dir, const char *self_id, const char *want,
 	body = cJSON_PrintUnformatted(msg);
 	if (body == NULL || asprintf(&line, "%s\n", body) < 0)
 		return -ENOMEM;
+	/* The recipient's buffer bounds the encoded line, not the text. */
+	if (strlen(line) > PEER_LINE_MAX)
+		return -EMSGSIZE;
+	target = resolve_target(dir, self_id, want, &hits);
+	if (target == NULL)
+		return hits == 0 ? -ENOENT : -EEXIST;
+	(void)snprintf(to, tolen, "%s", target);
 	(void)snprintf(path, sizeof(path), "%s/%s.sock", dir, target);
 	return send_line(path, line, err, errlen);
 }
@@ -809,6 +881,8 @@ clm_peer_free(struct clm_peer *p)
 		(void)unlink(p->sock_path);
 		(void)unlink(p->meta_path);
 	}
+	while (p->conns != NULL)
+		conn_close(p->conns);
 	if (the_peer == p)
 		the_peer = NULL;
 	if (p->listening && !uv_is_closing((uv_handle_t *)&p->server)) {
