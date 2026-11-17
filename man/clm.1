@@ -417,6 +417,9 @@ Its messages come from
 .Dq cli ,
 which cannot receive replies.
 .Pp
+A session that is already open in another process keeps its socket;
+the second process runs without one.
+.Pp
 A delivered message reaches the receiving agent at its next model call,
 the same way typed input does, and appears in its transcript marked as
 coming from a peer.

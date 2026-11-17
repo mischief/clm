@@ -167,6 +167,30 @@ send_api(uv_loop_t *loop, const char *target, int list)
 	return send_text(loop, target, "via api", list);
 }
 
+/* Leave a socket file that nothing listens on, as a crashed run does. */
+static int
+stale_socket(const char *path)
+{
+	struct sockaddr_un sa;
+	size_t len = strlen(path);
+	int fd;
+
+	if (len >= sizeof(sa.sun_path))
+		return -ENAMETOOLONG;
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return -errno;
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	memcpy(sa.sun_path, path, len + 1);
+	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+		(void)close(fd);
+		return -errno;
+	}
+	(void)close(fd);
+	return 0;
+}
+
 static char *
 msg_line(const char *from, const char *text)
 {
@@ -190,6 +214,7 @@ test_peer(void *arg)
 	struct clm_host *host = NULL;
 	struct clm_agent *agent = NULL;
 	struct clm_peer *peer = NULL, *peer2 = NULL;
+	char stale[512];
 	char *line, *big;
 	int i, n, accepted = 0;
 
@@ -289,6 +314,21 @@ test_peer(void *arg)
 	    send_api(loop, "stpe", 0) == -EEXIST, "a shared part is ambiguous");
 	clm_peer_free(peer2);
 	peer2 = NULL;
+
+	/* A live session keeps its socket when a second process opens it. */
+	CHECK(clm_peer_start(agent, loop, "testpeer", "t", "m", NULL, NULL,
+	          &peer2) == -EADDRINUSE,
+	    "a live id is not taken over");
+	CHECK(access(sock, F_OK) == 0, "the live socket is left in place");
+	CHECK(
+	    send_api(loop, "testpeer", 0) == 0, "the live peer still answers");
+
+	/* A crashed run's socket is reaped by a listing. */
+	(void)snprintf(stale, sizeof(stale), "%s/clm/deadpeer.sock", dir);
+	CHECK(stale_socket(stale) == 0, "leave a stale socket");
+	CHECK(send_api(loop, "deadpeer", 1) == -EIO,
+	    "the stale socket is not listed");
+	CHECK(access(stale, F_OK) != 0, "the stale socket is removed");
 
 	/* Let the turns the deliveries started fail and unwind: freeing the
 	 * agent under an in-flight request leaks it. */

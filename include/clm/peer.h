@@ -21,7 +21,8 @@ struct uv_loop_s;
  * and message it. `id` names the socket (the session id); `name` and `model`
  * are recorded for listings. A NULL id is client only: this agent can find
  * and message others without announcing itself, which is what a run too
- * short to be worth answering wants. Returns 0 or a negative errno.
+ * short to be worth answering wants. Returns 0 or a negative errno;
+ * -EADDRINUSE when another live process already serves this id.
  */
 typedef void (*clm_peer_msg_cb)(
     const char *from, const char *name, const char *text, void *user);

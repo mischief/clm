@@ -62,6 +62,9 @@ struct clm_peer {
 	char meta_path[320];
 	char id[64];
 	char name[64];
+	/* The bound socket, so free removes it only if it is still ours. */
+	dev_t sock_dev;
+	ino_t sock_ino;
 	struct peer_conn *conns; /* open connections, closed by free */
 	clm_peer_msg_cb cb;
 	void *cb_user;
@@ -475,32 +478,58 @@ read_meta(const char *dir, const char *id)
 	return cJSON_Parse(buf);
 }
 
-/* True if something is listening; unlinks the socket and metadata if not. */
+/* True if the process that wrote the peer's metadata still runs. */
+static bool
+meta_pid_alive(const char *dir, const char *id)
+{
+	json_cleanup cJSON *meta = read_meta(dir, id);
+	cJSON *pid =
+	    meta != NULL ? cJSON_GetObjectItemCaseSensitive(meta, "pid") : NULL;
+
+	if (pid == NULL || !cJSON_IsNumber(pid) || pid->valuedouble < 1)
+		return false;
+	return kill((pid_t)pid->valuedouble, 0) == 0 || errno == EPERM;
+}
+
+/*
+ * True if a peer answers on the socket. The connect does not block, so a
+ * stuck peer cannot stall the caller. With a full listen queue, Linux says
+ * EAGAIN and the BSDs say ECONNREFUSED. A dead peer's socket and metadata
+ * are removed.
+ */
 static bool
 peer_alive(const char *dir, const char *id)
 {
 	char sock[400], meta[400];
 	struct sockaddr_un sa;
-	int fd;
-	bool ok;
+	int fd, e;
 
 	(void)snprintf(sock, sizeof(sock), "%s/%s.sock", dir, id);
 	if (strlen(sock) >= sizeof(sa.sun_path))
 		return false;
 	fd = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (fd < 0)
-		return false;
+		return true; /* cannot tell; do not reap */
+	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
 	memcpy(sa.sun_path, sock, strlen(sock) + 1);
-	ok = connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0;
+	e = connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0 ? 0 : errno;
 	(void)close(fd);
-	if (!ok) {
+	if (e != ECONNREFUSED && e != ENOENT)
+		return true;
+#ifdef __linux__
+	/* Linux refuses only when nothing listens. */
+	if (e == ECONNREFUSED || !meta_pid_alive(dir, id)) {
+#else
+	if (!meta_pid_alive(dir, id)) {
+#endif
 		(void)unlink(sock);
 		(void)snprintf(meta, sizeof(meta), "%s/%s.json", dir, id);
 		(void)unlink(meta);
+		return false;
 	}
-	return ok;
+	return e != ENOENT;
 }
 
 /*
@@ -861,8 +890,13 @@ clm_peer_start(struct clm_agent *agent, uv_loop_t *loop, const char *id,
 	(void)snprintf(
 	    p->meta_path, sizeof(p->meta_path), "%s/%s.json", p->dir, id);
 
-	/* A socket left by a previous run of this same session id is dead by
-	 * definition -- this process is the session now. */
+	/* The same session can be open in another process. Leave its socket
+	 * alone: removing it would cut that process off. peer_alive removes
+	 * the socket of a session whose process died. */
+	if (peer_alive(p->dir, id)) {
+		free(p);
+		return -EADDRINUSE;
+	}
 	(void)unlink(p->sock_path);
 
 	if (uv_pipe_init(loop, &p->server, 0) != 0) {
@@ -883,6 +917,14 @@ clm_peer_start(struct clm_agent *agent, uv_loop_t *loop, const char *id,
 	}
 	p->listening = true;
 	(void)chmod(p->sock_path, 0600);
+	{
+		struct stat st;
+
+		if (stat(p->sock_path, &st) == 0) {
+			p->sock_dev = st.st_dev;
+			p->sock_ino = st.st_ino;
+		}
+	}
 	write_meta(p, model);
 
 	the_peer = p;
@@ -939,9 +981,13 @@ clm_peer_register_tools(struct clm_agent *agent)
 void
 clm_peer_free(struct clm_peer *p)
 {
+	struct stat st;
+
 	if (p == NULL)
 		return;
-	if (p->sock_path[0] != '\0') {
+	/* Remove the socket only if it is still the one this peer bound. */
+	if (p->sock_path[0] != '\0' && stat(p->sock_path, &st) == 0 &&
+	    st.st_dev == p->sock_dev && st.st_ino == p->sock_ino) {
 		(void)unlink(p->sock_path);
 		(void)unlink(p->meta_path);
 	}
