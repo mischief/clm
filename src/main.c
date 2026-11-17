@@ -1096,7 +1096,11 @@ run_send(int argc, char *argv[])
 		    err[0] != '\0' ? err : strerror(-r));
 		return 1;
 	}
-	clm_dprintf(STDOUT_FILENO, "delivered to %s\n", to);
+	if (r > 0)
+		clm_dprintf(STDOUT_FILENO,
+		    "sent to %s; it is busy and has not answered yet\n", to);
+	else
+		clm_dprintf(STDOUT_FILENO, "delivered to %s\n", to);
 	return 0;
 }
 

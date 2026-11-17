@@ -46,6 +46,12 @@
 /* A sender that does not half-close in this time is dropped. */
 #define PEER_CONN_TIMEOUT_MS 5000
 
+#ifdef MSG_NOSIGNAL
+#define PEER_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define PEER_SEND_FLAGS 0 /* macOS: SO_NOSIGPIPE on the socket instead */
+#endif
+
 struct clm_peer {
 	struct clm_agent *agent;
 	uv_loop_t *loop;
@@ -318,8 +324,9 @@ on_connection(uv_stream_t *server, int status)
 
 /*
  * Read the recipient's answer. Returns 0 if it accepted the message, -EPERM
- * with the reason in `err` if it refused. A peer that answers nothing at all
- * counts as acceptance: it is an older build with no answer to give.
+ * with the reason in `err` if it refused, and -EPIPE or -EPROTO if it closed
+ * or answered nonsense. Returns 1 if it did not answer in time: the line is
+ * in its socket, and a busy recipient reads it when its loop runs again.
  */
 static int
 read_ack(int fd, char *err, size_t errlen)
@@ -327,20 +334,36 @@ read_ack(int fd, char *err, size_t errlen)
 	json_cleanup cJSON *ack = NULL;
 	struct pollfd pfd;
 	char buf[256];
-	ssize_t n;
+	size_t len = 0;
 	cJSON *ok, *msg;
 
-	pfd.fd = fd;
-	pfd.events = POLLIN;
-	if (poll(&pfd, 1, PEER_ACK_TIMEOUT_MS) <= 0)
-		return 0;
-	n = read(fd, buf, sizeof(buf) - 1);
-	if (n <= 0)
-		return 0;
-	buf[n] = '\0';
+	while (len < sizeof(buf) - 1) {
+		ssize_t n;
+
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		if (poll(&pfd, 1, PEER_ACK_TIMEOUT_MS) <= 0)
+			return len == 0 ? 1 : -EPROTO;
+		n = read(fd, buf + len, sizeof(buf) - 1 - len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		len += (size_t)n;
+		if (memchr(buf + len - (size_t)n, '\n', (size_t)n) != NULL)
+			break;
+	}
+	if (len == 0) {
+		(void)snprintf(
+		    err, errlen, "recipient closed without answering");
+		return -EPIPE;
+	}
+	buf[len] = '\0';
 	ack = cJSON_Parse(buf);
-	if (ack == NULL)
-		return 0;
+	if (ack == NULL) {
+		(void)snprintf(err, errlen, "recipient answered nonsense");
+		return -EPROTO;
+	}
 	ok = cJSON_GetObjectItemCaseSensitive(ack, "ok");
 	if (cJSON_IsTrue(ok))
 		return 0;
@@ -367,12 +390,27 @@ send_line(const char *path, const char *line, char *err, size_t errlen)
 	if (fd < 0)
 		return -errno;
 	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
+#ifdef SO_NOSIGPIPE
+	{
+		int one = 1;
+
+		(void)setsockopt(
+		    fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+	}
+#endif
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
 	memcpy(sa.sun_path, path, strlen(path) + 1);
 
 	if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+		if (errno == EAGAIN) {
+			/* Linux: its listen queue is full. */
+			(void)close(fd);
+			(void)snprintf(err, errlen,
+			    "recipient is busy and not accepting messages");
+			return -EAGAIN;
+		}
 		if (errno != EINPROGRESS) {
 			r = -errno;
 			(void)close(fd);
@@ -387,7 +425,9 @@ send_line(const char *path, const char *line, char *err, size_t errlen)
 	}
 
 	while (left > 0) {
-		ssize_t w = write(fd, p, left);
+		/* A recipient that closes early must not raise SIGPIPE: clm
+		 * send installs no handler for it. */
+		ssize_t w = send(fd, p, left, PEER_SEND_FLAGS);
 
 		if (w > 0) {
 			p += w;
@@ -401,11 +441,15 @@ send_line(const char *path, const char *line, char *err, size_t errlen)
 				break;
 			continue;
 		}
+		if (w < 0 && errno == EINTR)
+			continue;
 		break;
 	}
 	if (left > 0) {
+		/* A recipient that stopped reading may have said why. */
+		r = read_ack(fd, err, errlen);
 		(void)close(fd);
-		return -EIO;
+		return r < 0 && r != -EPIPE ? r : -EIO;
 	}
 	/* Half-close: the recipient reads to EOF, then answers. */
 	(void)shutdown(fd, SHUT_WR);
@@ -567,9 +611,8 @@ resolve_target(
 
 /*
  * Send text to the one peer in dir that want names, signed from/from_name;
- * to (tolen bytes) gets its full session id. Returns 0, -ENOENT (no peer
- * matches), -EEXIST (more than one does), or another negative errno, with
- * the recipient's reason in err.
+ * to (tolen bytes) gets its full session id. Returns what clm_peer_send
+ * documents, with the recipient's reason in err.
  */
 static int
 send_message(const char *dir, const char *self_id, const char *want,
@@ -674,7 +717,7 @@ tool_agent_send(struct clm_tool_invocation *inv, void *user)
 	const char *args = clm_tool_invocation_args(inv);
 	json_cleanup cJSON *in = NULL;
 	cJSON *to, *text;
-	char note[192];
+	char note[256];
 	char err[128];
 	char id[64];
 	int r;
@@ -716,6 +759,14 @@ tool_agent_send(struct clm_tool_invocation *inv, void *user)
 		(void)snprintf(note, sizeof(note), "delivery failed: %s",
 		    err[0] != '\0' ? err : strerror(-r));
 		clm_tool_fail(inv, note);
+		return;
+	}
+	if (r > 0) {
+		(void)snprintf(note, sizeof(note),
+		    "sent to %s, which has not answered; it is busy and reads "
+		    "the message when it is free. Do not send it again",
+		    id);
+		clm_tool_complete(inv, note);
 		return;
 	}
 	(void)snprintf(note, sizeof(note), "delivered to %s", id);
