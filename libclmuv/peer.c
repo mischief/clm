@@ -62,6 +62,7 @@ struct clm_peer {
 	char meta_path[320];
 	char id[64];
 	char name[64];
+	time_t started;
 	/* The bound socket, so free removes it only if it is still ours. */
 	dev_t sock_dev;
 	ino_t sock_ino;
@@ -814,14 +815,17 @@ peer_server_closed(uv_handle_t *h)
 	free(h->data);
 }
 
+/* Write the metadata to a temporary file and rename it into place, so a
+ * listing never reads it half-written. */
 static void
 write_meta(struct clm_peer *p, const char *model)
 {
 	json_cleanup cJSON *meta = cJSON_CreateObject();
 	autofree char *text = NULL;
-	char cwd[256];
+	char cwd[256], tmp[340];
 	size_t tlen;
 	char *nt;
+	int fd, r;
 
 	if (meta == NULL)
 		return;
@@ -832,7 +836,7 @@ write_meta(struct clm_peer *p, const char *model)
 	cJSON_AddStringToObject(meta, "model", model != NULL ? model : "?");
 	cJSON_AddStringToObject(meta, "cwd", cwd);
 	cJSON_AddNumberToObject(meta, "pid", (double)getpid());
-	cJSON_AddNumberToObject(meta, "started", (double)time(NULL));
+	cJSON_AddNumberToObject(meta, "started", (double)p->started);
 	text = cJSON_PrintUnformatted(meta);
 	if (text == NULL)
 		return;
@@ -843,8 +847,13 @@ write_meta(struct clm_peer *p, const char *model)
 	text = nt;
 	text[tlen] = '\n';
 	text[tlen + 1] = '\0';
-	(void)clm_write_file(p->meta_path, text, tlen + 1);
-	(void)chmod(p->meta_path, 0600);
+	(void)snprintf(tmp, sizeof(tmp), "%s.tmp", p->meta_path);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	r = clm_write_all(fd, text, tlen + 1);
+	if (close(fd) != 0 || r != 0 || rename(tmp, p->meta_path) != 0)
+		(void)unlink(tmp);
 }
 
 int
@@ -866,6 +875,7 @@ clm_peer_start(struct clm_agent *agent, uv_loop_t *loop, const char *id,
 	p->loop = loop;
 	p->cb = cb;
 	p->cb_user = user;
+	p->started = time(NULL);
 	(void)snprintf(p->id, sizeof(p->id), "%s", id != NULL ? id : "");
 	(void)snprintf(
 	    p->name, sizeof(p->name), "%s", name != NULL ? name : "clm");

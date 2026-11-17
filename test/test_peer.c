@@ -167,6 +167,26 @@ send_api(uv_loop_t *loop, const char *target, int list)
 	return send_text(loop, target, "via api", list);
 }
 
+/* Read the "started" field of a peer's metadata, or -1. */
+static long
+meta_started(const char *path)
+{
+	char buf[1024];
+	ssize_t n;
+	char *s;
+	int fd = open(path, O_RDONLY);
+
+	if (fd < 0)
+		return -1;
+	n = read(fd, buf, sizeof(buf) - 1);
+	(void)close(fd);
+	if (n <= 0)
+		return -1;
+	buf[n] = '\0';
+	s = strstr(buf, "\"started\":");
+	return s != NULL ? strtol(s + 10, NULL, 10) : -1;
+}
+
 /* Leave a socket file that nothing listens on, as a crashed run does. */
 static int
 stale_socket(const char *path)
@@ -214,8 +234,9 @@ test_peer(void *arg)
 	struct clm_host *host = NULL;
 	struct clm_agent *agent = NULL;
 	struct clm_peer *peer = NULL, *peer2 = NULL;
-	char stale[512];
+	char meta[512], stale[512];
 	char *line, *big;
+	long started;
 	int i, n, accepted = 0;
 
 	CHECK(mkdtemp(dir) != NULL, "temp runtime dir");
@@ -322,6 +343,14 @@ test_peer(void *arg)
 	CHECK(access(sock, F_OK) == 0, "the live socket is left in place");
 	CHECK(
 	    send_api(loop, "testpeer", 0) == 0, "the live peer still answers");
+
+	/* A model switch keeps the start time. */
+	(void)snprintf(meta, sizeof(meta), "%s/clm/testpeer.json", dir);
+	started = meta_started(meta);
+	CHECK(started > 0, "metadata has a start time");
+	(void)sleep(1);
+	clm_peer_set_model(peer, "other-model");
+	CHECK(meta_started(meta) == started, "a model switch keeps started");
 
 	/* A crashed run's socket is reaped by a listing. */
 	(void)snprintf(stale, sizeof(stale), "%s/clm/deadpeer.sock", dir);
