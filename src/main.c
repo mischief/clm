@@ -43,6 +43,8 @@ usage(const char *prog)
 {
 	clm_dprintf(STDERR_FILENO,
 	    "usage: %s setup\n"
+	    "       %s peer list [--json]\n"
+	    "       %s peer send TARGET [TEXT... | -]\n"
 	    "       %s [-o|--oneshot PROMPT] [-f|--forever PROMPT] "
 	    "[-H|--headless] [-D|--daemon PROMPT] [-u|--url BASE] "
 	    "[-m|--model PROVIDER/MODEL-ID] [--provider NAME] [--effort LEVEL] "
@@ -50,10 +52,15 @@ usage(const char *prog)
 	    "[--allow-all-tools] [--auto] "
 	    "[-r|--resume [ID]] "
 	    "[-V|--version] [-h|--help]\n",
-	    prog, prog);
+	    prog, prog, prog, prog);
 	clm_dprintf(STDERR_FILENO,
 	    "  setup                 write a starter config.lua and seed "
 	    "builtin plugins\n"
+	    "  peer list             show the running clm sessions; --json "
+	    "for the\n"
+	    "                        raw listing\n"
+	    "  peer send TARGET      message a running session; see clm "
+	    "peer -h\n"
 	    "  -o, --oneshot PROMPT  run one prompt headless and exit\n"
 	    "  -f, --forever PROMPT  TUI mode: submit PROMPT, then "
 	    "auto-resubmit it\n"
@@ -966,9 +973,9 @@ run_setup(void)
 	return 0;
 }
 
-/* `clm peers [--json]`: the running clm agents of this user. */
+/* `clm peer list [--json]`: the running clm agents of this user. */
 static int
-run_peers(int argc, char *argv[])
+run_peer_list(int argc, char *argv[])
 {
 	autofree char *text = clm_peer_list();
 	json_cleanup cJSON *peers = NULL;
@@ -976,8 +983,8 @@ run_peers(int argc, char *argv[])
 	cJSON *e;
 
 	if (text == NULL) {
-		clm_dprintf(
-		    STDERR_FILENO, "peers: cannot read the peer directory\n");
+		clm_dprintf(STDERR_FILENO,
+		    "peer list: cannot read the peer directory\n");
 		return 1;
 	}
 	if (argc >= 3 && strcmp(argv[2], "--json") == 0) {
@@ -1011,10 +1018,10 @@ run_peers(int argc, char *argv[])
 	return 0;
 }
 
-/* `clm send TARGET [TEXT...]`: one message to a running agent. Without
- * TEXT, or with "-", the message is standard input. */
+/* `clm peer send TARGET [TEXT...]`: one message to a running agent.
+ * Without TEXT, or with "-", the message is standard input. */
 static int
-run_send(int argc, char *argv[])
+run_peer_send(int argc, char *argv[])
 {
 	enum { TEXT_MAX = 8192 + 2 };
 	autofree char *text = NULL;
@@ -1025,13 +1032,13 @@ run_send(int argc, char *argv[])
 	int r;
 
 	if (argc < 3) {
-		clm_dprintf(
-		    STDERR_FILENO, "usage: clm send TARGET [TEXT... | -]\n");
+		clm_dprintf(STDERR_FILENO,
+		    "usage: clm peer send TARGET [TEXT... | -]\n");
 		return 2;
 	}
 	text = malloc(TEXT_MAX);
 	if (text == NULL) {
-		clm_dprintf(STDERR_FILENO, "send: %s\n", strerror(errno));
+		clm_dprintf(STDERR_FILENO, "peer send: %s\n", strerror(errno));
 		return 1;
 	}
 	if (argc == 3 || (argc == 4 && strcmp(argv[3], "-") == 0)) {
@@ -1049,7 +1056,8 @@ run_send(int argc, char *argv[])
 			len += (size_t)rd;
 		}
 		if (len == TEXT_MAX - 1) {
-			clm_dprintf(STDERR_FILENO, "send: message too long\n");
+			clm_dprintf(
+			    STDERR_FILENO, "peer send: message too long\n");
 			return 1;
 		}
 	} else {
@@ -1058,8 +1066,8 @@ run_send(int argc, char *argv[])
 			    i > 3 ? " " : "", argv[i]);
 
 			if (n < 0 || (size_t)n >= TEXT_MAX - len) {
-				clm_dprintf(
-				    STDERR_FILENO, "send: message too long\n");
+				clm_dprintf(STDERR_FILENO,
+				    "peer send: message too long\n");
 				return 1;
 			}
 			len += (size_t)n;
@@ -1071,7 +1079,7 @@ run_send(int argc, char *argv[])
 	while (len > 0 && text[len - 1] == '\n')
 		text[--len] = '\0';
 	if (len == 0) {
-		clm_dprintf(STDERR_FILENO, "send: empty message\n");
+		clm_dprintf(STDERR_FILENO, "peer send: empty message\n");
 		return 2;
 	}
 	/* The command line cannot take a reply, so the name says so. */
@@ -1082,17 +1090,18 @@ run_send(int argc, char *argv[])
 	    sizeof(to), err, sizeof(err));
 	if (r == -ENOENT) {
 		clm_dprintf(STDERR_FILENO,
-		    "send: no running agent matches %s\n", argv[2]);
+		    "peer send: no running agent matches %s\n", argv[2]);
 		return 1;
 	}
 	if (r == -EEXIST) {
 		clm_dprintf(STDERR_FILENO,
-		    "send: %s matches more than one agent; see clm peers\n",
+		    "peer send: %s matches more than one agent; see clm peer "
+		    "list\n",
 		    argv[2]);
 		return 1;
 	}
 	if (r < 0) {
-		clm_dprintf(STDERR_FILENO, "send: %s\n",
+		clm_dprintf(STDERR_FILENO, "peer send: %s\n",
 		    err[0] != '\0' ? err : strerror(-r));
 		return 1;
 	}
@@ -1102,6 +1111,41 @@ run_send(int argc, char *argv[])
 	else
 		clm_dprintf(STDOUT_FILENO, "delivered to %s\n", to);
 	return 0;
+}
+
+static void
+peer_usage(int fd)
+{
+	clm_dprintf(fd,
+	    "usage: clm peer list [--json]\n"
+	    "       clm peer send TARGET [TEXT... | -]\n"
+	    "       clm peer -h\n"
+	    "  list   show the running clm sessions of this user\n"
+	    "  send   deliver one message to the session TARGET names: any\n"
+	    "         part of its id, or its whole id or name. Without TEXT,\n"
+	    "         or with -, the message is read from standard input\n");
+}
+
+/* `clm peer COMMAND ...`: talk to the running clm sessions. */
+static int
+run_peer(int argc, char *argv[])
+{
+	const char *cmd = argc >= 3 ? argv[2] : NULL;
+
+	/* The handlers read their arguments from argv[2] on. */
+	if (cmd != NULL && strcmp(cmd, "list") == 0)
+		return run_peer_list(argc - 1, argv + 1);
+	if (cmd != NULL && strcmp(cmd, "send") == 0)
+		return run_peer_send(argc - 1, argv + 1);
+	if (cmd != NULL &&
+	    (strcmp(cmd, "-h") == 0 || strcmp(cmd, "--help") == 0)) {
+		peer_usage(STDOUT_FILENO);
+		return 0;
+	}
+	if (cmd != NULL)
+		clm_dprintf(STDERR_FILENO, "peer: unknown command %s\n", cmd);
+	peer_usage(STDERR_FILENO);
+	return 2;
 }
 
 int
@@ -1167,10 +1211,8 @@ main(int argc, char *argv[])
 	}
 	if (argc >= 2 && strcmp(argv[1], "setup") == 0)
 		return run_setup();
-	if (argc >= 2 && strcmp(argv[1], "peers") == 0)
-		return run_peers(argc, argv);
-	if (argc >= 2 && strcmp(argv[1], "send") == 0)
-		return run_send(argc, argv);
+	if (argc >= 2 && strcmp(argv[1], "peer") == 0)
+		return run_peer(argc, argv);
 
 	int resume = 0;
 	const char *resume_id = NULL;

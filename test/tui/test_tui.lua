@@ -1431,16 +1431,25 @@ tests.peers = function(url)
 	check(has(t:text(), "hello from the other agent"),
 	    "peers: the running agent receives it")
 
-	-- clm send delivers from the shell, and a reply to it fails with
-	-- advice instead of a lookup error.
-	code, out = sys.run({ BIN, "send", tostring(tui_id), "from", "shell" }, {})
+	-- clm peer send delivers from the shell, and a reply to it fails
+	-- with advice instead of a lookup error.
+	code, out = sys.run({ BIN, "peer", "list" }, {})
+	check(code == 0 and has(out, tostring(tui_id)),
+	    "peers: clm peer list shows the running agent")
+	code, out = sys.run({ BIN, "peer", "send", tostring(tui_id), "from",
+	    "shell" }, {})
 	check(code == 0 and has(out, "delivered to"),
-	    "peers: clm send delivers to a running agent")
+	    "peers: clm peer send delivers to a running agent")
 	t:pump(2.0)
 	check(has(t:text(), "peer cli"),
-	    "peers: clm send shows as a message from cli")
-	code, out = sys.run({ BIN, "send", "nobody-here", "x" }, {})
-	check(code == 1, "peers: clm send to no agent exits 1")
+	    "peers: clm peer send shows as a message from cli")
+	code, out = sys.run({ BIN, "peer", "send", "nobody-here", "x" }, {})
+	check(code == 1, "peers: clm peer send to no agent exits 1")
+	code, out = sys.run({ BIN, "peer", "-h" }, {})
+	check(code == 0 and has(out, "peer send TARGET"),
+	    "peers: clm peer -h prints the usage")
+	code, out = sys.run({ BIN, "peer", "bogus" }, {})
+	check(code == 2, "peers: an unknown peer command exits 2")
 	code, out = sys.run({ BIN, "-u", url, "-m", "mock-model", "-o",
 	    "peersend to=cli please" }, { CLM_YOLO = "1" })
 	check(has(out, "cannot receive"),

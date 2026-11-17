@@ -9,10 +9,10 @@
 .Nm
 .Cm setup
 .Nm
-.Cm peers
+.Cm peer list
 .Op Fl -json
 .Nm
-.Cm send
+.Cm peer send
 .Ar target
 .Op Ar text ... | Cm -
 .Nm
@@ -436,7 +436,7 @@ the message when it is free;
 says so, and the sender should not send it again.
 A message is limited to 8192 bytes of text.
 .Pp
-.Nm Cm peers
+.Nm Cm peer list
 lists the running sessions: short id, name, model, minutes running and
 working directory.
 With
@@ -444,7 +444,7 @@ With
 it prints the raw listing.
 It removes the sockets of sessions that died.
 .Pp
-.Nm Cm send Ar target Ar text
+.Nm Cm peer send Ar target Op Ar text ... | Cm -
 delivers one message from the shell.
 .Ar target
 is any part of a session id, or a whole session id or name, and must
@@ -462,6 +462,9 @@ The exit status is 0 when the recipient took the message or is busy and
 will read it later, 1 when no
 session matches, several do, or the recipient refused, and 2 on a usage
 error.
+.Pp
+.Nm Cm peer Fl h
+prints a summary of these commands.
 .Sh SEE ALSO
 .Xr clm_agent 3 ,
 .Xr clm-config 5 ,
