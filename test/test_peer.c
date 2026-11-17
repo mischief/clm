@@ -376,11 +376,140 @@ test_peer(void *arg)
 	return 0;
 }
 
+/* Run clm_peer_send in a child; returns its result, or -EIO. */
+static pid_t
+child_send(const char *target, const char *from, const char *text)
+{
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		char to[64], err[128];
+		int r = clm_peer_send(
+		    target, from, from, text, to, sizeof(to), err, sizeof(err));
+
+		_exit(r == 0 ? 0 : r == -EPERM ? 1 : 2);
+	}
+	return pid;
+}
+
+static int
+child_status(pid_t pid)
+{
+	int st;
+
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || !WIFEXITED(st))
+		return -1;
+	return WEXITSTATUS(st);
+}
+
+/*
+ * A listener without an agent: names are checked, a filter refuses other
+ * senders, and clm_peer_request gets one reply.
+ */
+static int
+test_listener(void *arg)
+{
+	char dir[] = "/tmp/clm-listen-test-XXXXXX";
+	char path[512];
+	struct clm_peer_listener *l = NULL, *l2 = NULL;
+	struct clm_peer_msg msg;
+	char *list;
+	pid_t pid;
+
+	(void)arg;
+	CHECK(mkdtemp(dir) != NULL, "temp runtime dir");
+	(void)setenv("XDG_RUNTIME_DIR", dir, 1);
+
+	CHECK(clm_peer_listen_open("bad name", NULL, &l) == -EINVAL,
+	    "a name with a space is refused");
+	CHECK(clm_peer_listen_open("cli", NULL, &l) == -EINVAL,
+	    "cli is reserved");
+	CHECK(clm_peer_listen_open("", NULL, &l) == -EINVAL,
+	    "an empty name is refused");
+	CHECK(clm_peer_listen_open("lx", NULL, &l) == 0, "open a listener");
+	CHECK(clm_peer_listen_open("lx", NULL, &l2) == -EADDRINUSE,
+	    "a live name is not taken twice");
+	list = clm_peer_list();
+	CHECK(list != NULL && strstr(list, "\"kind\":\"listener\"") != NULL,
+	    "the listing marks it as a listener");
+	free(list);
+
+	CHECK(clm_peer_listen_next(l, 100, NULL, &msg) == -ETIMEDOUT,
+	    "a wait with nothing sent times out");
+
+	/* Another sender is refused while the filter waits for b. */
+	pid = child_send("lx", "a", "from a");
+	CHECK(clm_peer_listen_next(l, 1500, "b", &msg) == -ETIMEDOUT,
+	    "a filtered wait ignores other senders");
+	CHECK(
+	    child_status(pid) == 1, "the other sender is told it was refused");
+	pid = child_send("lx", "b", "from b");
+	CHECK(clm_peer_listen_next(l, 3000, "b", &msg) == 0,
+	    "the awaited sender gets through");
+	CHECK(child_status(pid) == 0, "the awaited sender is accepted");
+	CHECK(msg.text != NULL && strcmp(msg.text, "from b") == 0 &&
+	        strcmp(msg.from, "b") == 0 && !msg.wants_reply,
+	    "the message arrives intact");
+	free(msg.text);
+
+	/* A request: the reply must come from the target. */
+	pid = fork();
+	if (pid == 0) {
+		char to[64], err[128];
+		char *reply = NULL;
+		int r = clm_peer_request("lx", "t", "ping", 5000, &reply, to,
+		    sizeof(to), err, sizeof(err));
+
+		_exit(r == 0 && reply != NULL && strcmp(reply, "pong") == 0
+		        ? 0
+		        : 1);
+	}
+	CHECK(clm_peer_listen_next(l, 3000, NULL, &msg) == 0,
+	    "the request arrives");
+	CHECK(msg.wants_reply && strncmp(msg.from, "cli-", 4) == 0,
+	    "the request asks for a reply from a temporary id");
+	{
+		char to[64], err[128];
+
+		CHECK(clm_peer_send(msg.from, "lx", "lx", "pong", to,
+		          sizeof(to), err, sizeof(err)) == 0,
+		    "the reply is delivered");
+	}
+	free(msg.text);
+	CHECK(child_status(pid) == 0, "clm_peer_request returns the reply");
+	(void)snprintf(
+	    path, sizeof(path), "%s/clm/cli-%ld.sock", dir, (long)pid);
+	CHECK(access(path, F_OK) != 0, "the temporary listener is removed");
+
+	/* No reply: the request times out and cleans up. */
+	pid = fork();
+	if (pid == 0) {
+		char to[64], err[128];
+		char *reply = NULL;
+
+		_exit(clm_peer_request("lx", "t", "ping", 300, &reply, to,
+		          sizeof(to), err, sizeof(err)) == -ETIMEDOUT
+		        ? 0
+		        : 1);
+	}
+	CHECK(clm_peer_listen_next(l, 3000, NULL, &msg) == 0,
+	    "the unanswered request arrives");
+	free(msg.text);
+	CHECK(child_status(pid) == 0, "an unanswered request times out");
+
+	(void)snprintf(path, sizeof(path), "%s/clm/lx.sock", dir);
+	clm_peer_listen_close(l);
+	CHECK(access(path, F_OK) != 0, "close removes the socket");
+	return 0;
+}
+
 int
 main(void)
 {
 	uv_loop_t *loop = uv_default_loop();
 
 	TAP_ADD("peer delivery is acknowledged", test_peer, loop);
+	TAP_ADD(
+	    "a listener takes messages without an agent", test_listener, NULL);
 	return tap_run();
 }

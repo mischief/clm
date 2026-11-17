@@ -13,6 +13,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -116,8 +117,8 @@ peer_dir(char *buf, size_t len)
  * sender's id so a reply can be addressed.
  */
 static void
-deliver(
-    struct clm_peer *p, const char *from, const char *name, const char *text)
+deliver(struct clm_peer *p, const char *from, const char *name,
+    const char *text, bool wants_reply)
 {
 	autofree char *framed = NULL;
 	int r;
@@ -131,6 +132,12 @@ deliver(
 		    "(The sender cannot receive messages; "
 		    "answer in your normal reply.)",
 		    from, name != NULL ? name : "?", text);
+	else if (wants_reply)
+		r = asprintf(&framed,
+		    "[message from agent %s (%s)]\n%s\n"
+		    "(The sender waits for one reply. Send it with agent_send "
+		    "to \"%s\"; this is not the user of this session.)",
+		    from, name != NULL ? name : "?", text, from);
 	else
 		r = asprintf(&framed,
 		    "[message from agent %s (%s)]\n%s\n"
@@ -204,6 +211,38 @@ conn_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf)
 	buf->len = sizeof(c->buf) - 1 - c->len;
 }
 
+/* One parsed message line. The strings point into msg. */
+struct peer_line {
+	cJSON *msg;
+	const char *from;
+	const char *name; /* NULL if the sender gave none */
+	const char *text;
+	bool wants_reply;
+};
+
+/* Parse a message line. Returns false if it is malformed. */
+static bool
+parse_line(const char *buf, struct peer_line *l)
+{
+	cJSON *from, *name, *text, *reply;
+
+	memset(l, 0, sizeof(*l));
+	l->msg = cJSON_Parse(buf);
+	if (!cJSON_IsObject(l->msg))
+		return false;
+	from = cJSON_GetObjectItemCaseSensitive(l->msg, "from");
+	name = cJSON_GetObjectItemCaseSensitive(l->msg, "from_name");
+	text = cJSON_GetObjectItemCaseSensitive(l->msg, "text");
+	reply = cJSON_GetObjectItemCaseSensitive(l->msg, "reply");
+	if (!cJSON_IsString(from) || !cJSON_IsString(text))
+		return false;
+	l->from = from->valuestring;
+	l->name = cJSON_IsString(name) ? name->valuestring : NULL;
+	l->text = text->valuestring;
+	l->wants_reply = cJSON_IsTrue(reply);
+	return true;
+}
+
 /*
  * Parse one delivered line and hand it to the agent. Fills c->ack with the
  * answer the sender reads back, so a message this side refuses is reported
@@ -212,24 +251,17 @@ conn_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf)
 static void
 conn_handle(struct peer_conn *c)
 {
-	json_cleanup cJSON *msg = NULL;
-	struct clm_peer *p = c->peer;
-	cJSON *from, *name, *text;
+	struct peer_line l;
 
 	c->buf[c->len] = '\0';
-	msg = cJSON_Parse(c->buf);
-	from = msg ? cJSON_GetObjectItemCaseSensitive(msg, "from") : NULL;
-	name = msg ? cJSON_GetObjectItemCaseSensitive(msg, "from_name") : NULL;
-	text = msg ? cJSON_GetObjectItemCaseSensitive(msg, "text") : NULL;
-	if (!cJSON_IsObject(msg) || !cJSON_IsString(from) ||
-	    !cJSON_IsString(text)) {
+	if (!parse_line(c->buf, &l)) {
+		cJSON_Delete(l.msg);
 		(void)snprintf(c->ack, sizeof(c->ack),
 		    "{\"ok\":false,\"error\":\"malformed message\"}\n");
 		return;
 	}
-
-	deliver(p, from->valuestring,
-	    cJSON_IsString(name) ? name->valuestring : NULL, text->valuestring);
+	deliver(c->peer, l.from, l.name, l.text, l.wants_reply);
+	cJSON_Delete(l.msg);
 	(void)snprintf(c->ack, sizeof(c->ack), "{\"ok\":true}\n");
 }
 
@@ -377,6 +409,20 @@ read_ack(int fd, char *err, size_t errlen)
 	return -EPERM;
 }
 
+/* Keep a write to a closed peer from raising SIGPIPE where MSG_NOSIGNAL is
+ * missing. */
+static void
+no_sigpipe(int fd)
+{
+#ifdef SO_NOSIGPIPE
+	int one = 1;
+
+	(void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#else
+	(void)fd;
+#endif
+}
+
 /* Write one line to a peer's socket and read back whether it took it. */
 /* Plain sockets, not the loop: a wedged peer must not park the loop. */
 static int
@@ -394,14 +440,7 @@ send_line(const char *path, const char *line, char *err, size_t errlen)
 	if (fd < 0)
 		return -errno;
 	(void)fcntl(fd, F_SETFL, O_NONBLOCK);
-#ifdef SO_NOSIGPIPE
-	{
-		int one = 1;
-
-		(void)setsockopt(
-		    fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-	}
-#endif
+	no_sigpipe(fd);
 
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
@@ -533,6 +572,15 @@ peer_alive(const char *dir, const char *id)
 	return e != ENOENT;
 }
 
+static bool
+is_listener(const cJSON *meta)
+{
+	const char *kind = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(meta, "kind"));
+
+	return kind != NULL && strcmp(kind, "listener") == 0;
+}
+
 /*
  * Every live peer in dir as a JSON array, without self_id (NULL lists all).
  * Also reaps sockets left by an instance that died, since a failed connect
@@ -570,13 +618,16 @@ list_peers(const char *dir, const char *self_id)
 		if (entry == NULL)
 			break;
 		cJSON_AddStringToObject(entry, "id", id);
-		cJSON_AddStringToObject(
-		    entry, "short", strlen(id) > 8 ? id + strlen(id) - 8 : id);
 		meta = read_meta(dir, id);
+		/* A listener id is a name; a session id is shown by its tail.
+		 */
+		cJSON_AddStringToObject(entry, "short",
+		    strlen(id) > 8 && !is_listener(meta) ? id + strlen(id) - 8
+		                                         : id);
 		if (meta != NULL) {
 			cJSON *k;
 			static const char *keys[] = {
-			    "name", "model", "cwd", "started"};
+			    "name", "model", "cwd", "started", "kind"};
 			size_t i;
 
 			for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
@@ -646,8 +697,8 @@ resolve_target(
  */
 static int
 send_message(const char *dir, const char *self_id, const char *want,
-    const char *from, const char *from_name, const char *text, char *to,
-    size_t tolen, char *err, size_t errlen)
+    const char *from, const char *from_name, const char *text, bool wants_reply,
+    char *to, size_t tolen, char *err, size_t errlen)
 {
 	json_cleanup cJSON *msg = NULL;
 	autofree char *target = NULL;
@@ -666,6 +717,8 @@ send_message(const char *dir, const char *self_id, const char *want,
 	cJSON_AddStringToObject(msg, "from", from);
 	cJSON_AddStringToObject(msg, "from_name", from_name);
 	cJSON_AddStringToObject(msg, "text", text);
+	if (wants_reply)
+		cJSON_AddTrueToObject(msg, "reply");
 	body = cJSON_PrintUnformatted(msg);
 	if (body == NULL || asprintf(&line, "%s\n", body) < 0)
 		return -ENOMEM;
@@ -710,7 +763,8 @@ clm_peer_send(const char *target, const char *from, const char *from_name,
 	if (r < 0)
 		return r;
 	return send_message(dir, NULL, target, from,
-	    from_name != NULL ? from_name : from, text, to, tolen, err, errlen);
+	    from_name != NULL ? from_name : from, text, false, to, tolen, err,
+	    errlen);
 }
 
 /* ------------------------------------------------------------------ */
@@ -774,7 +828,7 @@ tool_agent_send(struct clm_tool_invocation *inv, void *user)
 	 * take a reply. */
 	r = send_message(the_peer->dir, the_peer->id, to->valuestring,
 	    the_peer->id[0] != '\0' ? the_peer->id : CLM_PEER_CLI_ID,
-	    the_peer->name, text->valuestring, id, sizeof(id), err,
+	    the_peer->name, text->valuestring, false, id, sizeof(id), err,
 	    sizeof(err));
 	if (r == -ENOENT || r == -EEXIST) {
 		clm_tool_fail(
@@ -818,7 +872,8 @@ peer_server_closed(uv_handle_t *h)
 /* Write the metadata to a temporary file and rename it into place, so a
  * listing never reads it half-written. */
 static void
-write_meta(struct clm_peer *p, const char *model)
+write_meta_file(const char *path, const char *id, const char *name,
+    const char *model, const char *kind, time_t started)
 {
 	json_cleanup cJSON *meta = cJSON_CreateObject();
 	autofree char *text = NULL;
@@ -831,12 +886,14 @@ write_meta(struct clm_peer *p, const char *model)
 		return;
 	if (getcwd(cwd, sizeof(cwd)) == NULL)
 		(void)snprintf(cwd, sizeof(cwd), "?");
-	cJSON_AddStringToObject(meta, "id", p->id);
-	cJSON_AddStringToObject(meta, "name", p->name);
+	cJSON_AddStringToObject(meta, "id", id);
+	cJSON_AddStringToObject(meta, "name", name);
 	cJSON_AddStringToObject(meta, "model", model != NULL ? model : "?");
 	cJSON_AddStringToObject(meta, "cwd", cwd);
+	if (kind != NULL)
+		cJSON_AddStringToObject(meta, "kind", kind);
 	cJSON_AddNumberToObject(meta, "pid", (double)getpid());
-	cJSON_AddNumberToObject(meta, "started", (double)p->started);
+	cJSON_AddNumberToObject(meta, "started", (double)started);
 	text = cJSON_PrintUnformatted(meta);
 	if (text == NULL)
 		return;
@@ -847,13 +904,19 @@ write_meta(struct clm_peer *p, const char *model)
 	text = nt;
 	text[tlen] = '\n';
 	text[tlen + 1] = '\0';
-	(void)snprintf(tmp, sizeof(tmp), "%s.tmp", p->meta_path);
+	(void)snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return;
 	r = clm_write_all(fd, text, tlen + 1);
-	if (close(fd) != 0 || r != 0 || rename(tmp, p->meta_path) != 0)
+	if (close(fd) != 0 || r != 0 || rename(tmp, path) != 0)
 		(void)unlink(tmp);
+}
+
+static void
+write_meta(struct clm_peer *p, const char *model)
+{
+	write_meta_file(p->meta_path, p->id, p->name, model, NULL, p->started);
 }
 
 int
@@ -1010,4 +1073,292 @@ clm_peer_free(struct clm_peer *p)
 		return;
 	}
 	free(p);
+}
+
+/* ------------------------------------------------------------------ */
+/* Listening without an agent                                          */
+/* ------------------------------------------------------------------ */
+
+struct clm_peer_listener {
+	int fd;
+	char dir[256];
+	char id[64];
+	char sock_path[320];
+	char meta_path[320];
+	dev_t sock_dev;
+	ino_t sock_ino;
+};
+
+/* A name others can address: letters, digits, '.', '_' and '-'. */
+static bool
+valid_name(const char *s)
+{
+	size_t n = strlen(s);
+
+	if (n == 0 || n >= 64 || s[0] == '.' || strcmp(s, CLM_PEER_CLI_ID) == 0)
+		return false;
+	for (; *s != '\0'; s++)
+		if (!isalnum((unsigned char)*s) && *s != '.' && *s != '_' &&
+		    *s != '-')
+			return false;
+	return true;
+}
+
+/* True if a live peer already answers to name, as its id or its name. */
+static bool
+name_taken(const char *dir, const char *name)
+{
+	json_cleanup cJSON *peers = list_peers(dir, NULL);
+	cJSON *e;
+
+	cJSON_ArrayForEach(e, peers)
+	{
+		const char *id = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(e, "id"));
+		const char *nm = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(e, "name"));
+
+		if ((id != NULL && strcmp(id, name) == 0) ||
+		    (nm != NULL && strcmp(nm, name) == 0))
+			return true;
+	}
+	return false;
+}
+
+static int
+listen_bind(struct clm_peer_listener *l)
+{
+	struct sockaddr_un sa;
+	struct stat st;
+	int r;
+
+	if (strlen(l->sock_path) >= sizeof(sa.sun_path))
+		return -ENAMETOOLONG;
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	memcpy(sa.sun_path, l->sock_path, strlen(l->sock_path) + 1);
+	l->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (l->fd < 0)
+		return -errno;
+	(void)fcntl(l->fd, F_SETFD, FD_CLOEXEC);
+	r = bind(l->fd, (struct sockaddr *)&sa, sizeof(sa));
+	/* A socket left by a dead listener: peer_alive removes it. */
+	if (r != 0 && errno == EADDRINUSE && !peer_alive(l->dir, l->id))
+		r = bind(l->fd, (struct sockaddr *)&sa, sizeof(sa));
+	if (r != 0)
+		return -errno;
+	(void)chmod(l->sock_path, 0600);
+	if (listen(l->fd, 8) != 0) {
+		r = -errno;
+		(void)unlink(l->sock_path);
+		return r;
+	}
+	if (stat(l->sock_path, &st) == 0) {
+		l->sock_dev = st.st_dev;
+		l->sock_ino = st.st_ino;
+	}
+	return 0;
+}
+
+int
+clm_peer_listen_open(
+    const char *id, const char *name, struct clm_peer_listener **out)
+{
+	struct clm_peer_listener *l;
+	int r;
+
+	if (id == NULL || out == NULL)
+		return -EINVAL;
+	*out = NULL;
+	if (!valid_name(id))
+		return -EINVAL;
+	l = calloc(1, sizeof(*l));
+	if (l == NULL)
+		return -ENOMEM;
+	l->fd = -1;
+	(void)snprintf(l->id, sizeof(l->id), "%s", id);
+	r = peer_dir(l->dir, sizeof(l->dir));
+	if (r == 0 && name_taken(l->dir, id))
+		r = -EADDRINUSE;
+	if (r == 0) {
+		(void)snprintf(l->sock_path, sizeof(l->sock_path), "%s/%s.sock",
+		    l->dir, id);
+		(void)snprintf(l->meta_path, sizeof(l->meta_path), "%s/%s.json",
+		    l->dir, id);
+		r = listen_bind(l);
+	}
+	if (r < 0) {
+		if (l->fd >= 0)
+			(void)close(l->fd);
+		free(l);
+		return r;
+	}
+	write_meta_file(l->meta_path, id, name != NULL ? name : id, "-",
+	    "listener", time(NULL));
+	*out = l;
+	return 0;
+}
+
+const char *
+clm_peer_listen_id(const struct clm_peer_listener *l)
+{
+	return l != NULL ? l->id : NULL;
+}
+
+static long long
+now_ms(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/*
+ * Read one message from an accepted connection and answer it. Returns 0
+ * with msg filled, or -1 if the message was refused or never finished.
+ */
+static int
+listen_take(int c, const char *only_from, struct clm_peer_msg *msg)
+{
+	autofree char *buf = malloc(PEER_LINE_MAX + 1);
+	struct peer_line l = {0};
+	struct pollfd pfd;
+	size_t len = 0;
+	char ack[192];
+	int r = -1;
+
+	if (buf == NULL)
+		return -1;
+	no_sigpipe(c);
+	while (len < PEER_LINE_MAX) {
+		ssize_t n;
+
+		pfd.fd = c;
+		pfd.events = POLLIN;
+		if (poll(&pfd, 1, PEER_CONN_TIMEOUT_MS) <= 0)
+			return -1; /* the sender stalled */
+		n = read(c, buf + len, PEER_LINE_MAX - len);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		len += (size_t)n;
+	}
+	buf[len] = '\0';
+	if (len == 0)
+		return -1;
+	if (!parse_line(buf, &l))
+		(void)snprintf(ack, sizeof(ack),
+		    "{\"ok\":false,\"error\":\"malformed message\"}\n");
+	else if (only_from != NULL && strcmp(l.from, only_from) != 0)
+		(void)snprintf(ack, sizeof(ack),
+		    "{\"ok\":false,\"error\":\"this listener takes a reply "
+		    "from %.64s only\"}\n",
+		    only_from);
+	else if ((msg->text = strdup(l.text)) == NULL)
+		(void)snprintf(ack, sizeof(ack),
+		    "{\"ok\":false,\"error\":\"out of memory\"}\n");
+	else {
+		(void)snprintf(msg->from, sizeof(msg->from), "%s", l.from);
+		(void)snprintf(msg->from_name, sizeof(msg->from_name), "%s",
+		    l.name != NULL ? l.name : "");
+		msg->wants_reply = l.wants_reply;
+		(void)snprintf(ack, sizeof(ack), "{\"ok\":true}\n");
+		r = 0;
+	}
+	cJSON_Delete(l.msg);
+	(void)send(c, ack, strlen(ack), PEER_SEND_FLAGS);
+	return r;
+}
+
+int
+clm_peer_listen_next(struct clm_peer_listener *l, int timeout_ms,
+    const char *only_from, struct clm_peer_msg *msg)
+{
+	long long deadline = now_ms() + timeout_ms;
+
+	if (l == NULL || msg == NULL)
+		return -EINVAL;
+	memset(msg, 0, sizeof(*msg));
+	for (;;) {
+		struct pollfd pfd;
+		int wait = -1, pr, c;
+
+		if (timeout_ms >= 0) {
+			long long left = deadline - now_ms();
+
+			if (left <= 0)
+				return -ETIMEDOUT;
+			wait = left > 60000 ? 60000 : (int)left;
+		}
+		pfd.fd = l->fd;
+		pfd.events = POLLIN;
+		pr = poll(&pfd, 1, wait);
+		if (pr < 0)
+			return -errno; /* -EINTR on a signal */
+		if (pr == 0)
+			continue;
+		c = accept(l->fd, NULL, NULL);
+		if (c < 0) {
+			if (errno == EINTR)
+				return -EINTR;
+			continue;
+		}
+		pr = listen_take(c, only_from, msg);
+		(void)close(c);
+		if (pr == 0)
+			return 0;
+	}
+}
+
+void
+clm_peer_listen_close(struct clm_peer_listener *l)
+{
+	struct stat st;
+
+	if (l == NULL)
+		return;
+	if (l->fd >= 0)
+		(void)close(l->fd);
+	if (stat(l->sock_path, &st) == 0 && st.st_dev == l->sock_dev &&
+	    st.st_ino == l->sock_ino) {
+		(void)unlink(l->sock_path);
+		(void)unlink(l->meta_path);
+	}
+	free(l);
+}
+
+int
+clm_peer_request(const char *target, const char *from_name, const char *text,
+    int timeout_ms, char **reply, char *to, size_t tolen, char *err,
+    size_t errlen)
+{
+	struct clm_peer_listener *l = NULL;
+	struct clm_peer_msg msg;
+	char id[64];
+	int r;
+
+	if (target == NULL || text == NULL || reply == NULL || to == NULL ||
+	    tolen == 0 || err == NULL || errlen == 0)
+		return -EINVAL;
+	*reply = NULL;
+	err[0] = '\0';
+	/* A pid is unique among live processes, and a dead one's socket is
+	 * removed when found. */
+	(void)snprintf(
+	    id, sizeof(id), "%s-%ld", CLM_PEER_CLI_ID, (long)getpid());
+	r = clm_peer_listen_open(id, from_name, &l);
+	if (r < 0)
+		return r;
+	/* Bound before sending, so a fast reply has somewhere to go. */
+	r = send_message(l->dir, l->id, target, l->id,
+	    from_name != NULL ? from_name : l->id, text, true, to, tolen, err,
+	    errlen);
+	if (r >= 0)
+		r = clm_peer_listen_next(l, timeout_ms, to, &msg);
+	if (r == 0)
+		*reply = msg.text;
+	clm_peer_listen_close(l);
+	return r;
 }

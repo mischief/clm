@@ -8,6 +8,7 @@
 #ifndef CLM_PEER_H
 #define CLM_PEER_H
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "clm/clm_export.h"
@@ -66,8 +67,53 @@ CLM_API int clm_peer_send(const char *target, const char *from,
     const char *from_name, const char *text, char *to, size_t tolen, char *err,
     size_t errlen);
 
-/* The sender id of `clm send`. Nothing listens on it, so no reply reaches it.
- */
+/* The sender id of `clm peer send` without --from. Nothing listens on it. */
 #define CLM_PEER_CLI_ID "cli"
+
+/*
+ * A socket that receives messages without an agent, for a shell or a
+ * script. It blocks; it needs no event loop.
+ */
+struct clm_peer_listener;
+
+struct clm_peer_msg {
+	char from[64];
+	char from_name[128];
+	char *text; /* the caller frees it */
+	bool wants_reply;
+};
+
+/*
+ * Bind a listener that other agents address as `id`: letters, digits, '.',
+ * '_' and '-', not "cli". `name` is shown in listings, NULL for the id.
+ * Returns 0, -EINVAL for a bad id, -EADDRINUSE when a live session or
+ * listener already answers to it, or another negative errno.
+ */
+CLM_API int clm_peer_listen_open(
+    const char *id, const char *name, struct clm_peer_listener **out);
+
+CLM_API const char *clm_peer_listen_id(const struct clm_peer_listener *l);
+
+/*
+ * Wait for the next message, answer it, and fill msg. With only_from, a
+ * message from any other id is refused and the wait goes on. timeout_ms < 0
+ * waits forever. Returns 0, -ETIMEDOUT, -EINTR when a signal arrives, or
+ * another negative errno.
+ */
+CLM_API int clm_peer_listen_next(struct clm_peer_listener *l, int timeout_ms,
+    const char *only_from, struct clm_peer_msg *msg);
+
+/* Close the listener and remove its socket and metadata. */
+CLM_API void clm_peer_listen_close(struct clm_peer_listener *l);
+
+/*
+ * Send text to target and wait for one reply from it. A temporary listener
+ * signs the message, and the message asks the recipient to reply. *reply
+ * gets the text, which the caller frees. Returns what clm_peer_send and
+ * clm_peer_listen_next return; a refused or unanswered send is an error.
+ */
+CLM_API int clm_peer_request(const char *target, const char *from_name,
+    const char *text, int timeout_ms, char **reply, char *to, size_t tolen,
+    char *err, size_t errlen);
 
 #endif /* CLM_PEER_H */

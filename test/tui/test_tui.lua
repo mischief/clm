@@ -1446,7 +1446,7 @@ tests.peers = function(url)
 	code, out = sys.run({ BIN, "peer", "send", "nobody-here", "x" }, {})
 	check(code == 1, "peers: clm peer send to no agent exits 1")
 	code, out = sys.run({ BIN, "peer", "-h" }, {})
-	check(code == 0 and has(out, "peer send TARGET"),
+	check(code == 0 and has(out, "peer listen --name"),
 	    "peers: clm peer -h prints the usage")
 	code, out = sys.run({ BIN, "peer", "bogus" }, {})
 	check(code == 2, "peers: an unknown peer command exits 2")

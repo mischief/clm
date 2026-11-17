@@ -13,8 +13,15 @@
 .Op Fl -json
 .Nm
 .Cm peer send
+.Op Fl -from Ar id | Fl -wait Ar secs
 .Ar target
 .Op Ar text ... | Cm -
+.Nm
+.Cm peer listen
+.Fl -name Ar id
+.Op Fl -timeout Ar secs
+.Op Fl -count Ar n
+.Op Fl -json
 .Nm
 .Op Fl H | Fl -headless
 .Op Fl D Ar prompt | Fl -daemon Ar prompt
@@ -444,7 +451,7 @@ With
 it prints the raw listing.
 It removes the sockets of sessions that died.
 .Pp
-.Nm Cm peer send Ar target Op Ar text ... | Cm -
+.Nm Cm peer send Oo Fl -from Ar id | Fl -wait Ar secs Oc Ar target Op Ar text ... | Cm -
 delivers one message from the shell.
 .Ar target
 is any part of a session id, or a whole session id or name, and must
@@ -458,10 +465,71 @@ the message is read from standard input.
 The recipient sees it as coming from
 .Dq cli ,
 which cannot receive replies.
+With
+.Fl -from Ar id ,
+the message is signed as
+.Ar id ,
+so a reply reaches a
+.Nm Cm peer listen
+that runs with that name.
+Something must already listen on
+.Ar id .
+With
+.Fl -wait Ar secs ,
+.Nm
+listens on a temporary id, asks the recipient for one reply, and prints
+the reply.
+Only a reply from the recipient is taken.
+A
+.Ar secs
+of 0 waits forever.
 The exit status is 0 when the recipient took the message or is busy and
-will read it later, 1 when no
-session matches, several do, or the recipient refused, and 2 on a usage
-error.
+will read it later, or with
+.Fl -wait
+when the reply came;
+1 when no session matches, several do, or the recipient refused;
+2 on a usage error;
+and 3 when
+.Fl -wait
+got no reply in time.
+.Pp
+.Nm Cm peer listen Fl -name Ar id
+receives the messages that agents send to
+.Ar id
+and prints each one: a line with the sender's id and name, the text,
+and a blank line.
+With
+.Fl -json
+it prints one JSON object per message, with the keys
+.Dq from ,
+.Dq from_name ,
+.Dq text
+and
+.Dq reply ,
+which is true when the sender waits for a reply.
+The name takes letters, digits,
+.Sq \. ,
+.Sq _
+and
+.Sq - ,
+and no running session or listener may already use it.
+It stops after
+.Fl -count Ar n
+messages, after
+.Fl -timeout Ar secs ,
+or on
+.Dv SIGINT
+or
+.Dv SIGTERM ;
+0 means no limit for either.
+The exit status is 0, 1 on an error or a name in use, 2 on a usage
+error, and 3 when fewer than
+.Ar n
+messages came before the timeout.
+Listeners appear in
+.Nm Cm peer list
+and in
+.Sy agents_list .
 .Pp
 .Nm Cm peer Fl h
 prints a summary of these commands.

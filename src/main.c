@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +45,10 @@ usage(const char *prog)
 	clm_dprintf(STDERR_FILENO,
 	    "usage: %s setup\n"
 	    "       %s peer list [--json]\n"
-	    "       %s peer send TARGET [TEXT... | -]\n"
+	    "       %s peer send [--from ID | --wait SECS] TARGET [TEXT... | "
+	    "-]\n"
+	    "       %s peer listen --name ID [--timeout SECS] [--count N] "
+	    "[--json]\n"
 	    "       %s [-o|--oneshot PROMPT] [-f|--forever PROMPT] "
 	    "[-H|--headless] [-D|--daemon PROMPT] [-u|--url BASE] "
 	    "[-m|--model PROVIDER/MODEL-ID] [--provider NAME] [--effort LEVEL] "
@@ -52,14 +56,15 @@ usage(const char *prog)
 	    "[--allow-all-tools] [--auto] "
 	    "[-r|--resume [ID]] "
 	    "[-V|--version] [-h|--help]\n",
-	    prog, prog, prog, prog);
+	    prog, prog, prog, prog, prog);
 	clm_dprintf(STDERR_FILENO,
 	    "  setup                 write a starter config.lua and seed "
 	    "builtin plugins\n"
 	    "  peer list             show the running clm sessions; --json "
 	    "for the\n"
 	    "                        raw listing\n"
-	    "  peer send TARGET      message a running session; see clm "
+	    "  peer send TARGET      message a running session\n"
+	    "  peer listen --name ID receive messages sent to ID; see clm "
 	    "peer -h\n"
 	    "  -o, --oneshot PROMPT  run one prompt headless and exit\n"
 	    "  -f, --forever PROMPT  TUI mode: submit PROMPT, then "
@@ -1004,6 +1009,8 @@ run_peer_list(int argc, char *argv[])
 		    cJSON_GetObjectItemCaseSensitive(e, "name"));
 		const char *model = cJSON_GetStringValue(
 		    cJSON_GetObjectItemCaseSensitive(e, "model"));
+		const char *kind = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(e, "kind"));
 		const char *cwd = cJSON_GetStringValue(
 		    cJSON_GetObjectItemCaseSensitive(e, "cwd"));
 		cJSON *started = cJSON_GetObjectItemCaseSensitive(e, "started");
@@ -1012,104 +1019,368 @@ run_peer_list(int argc, char *argv[])
 		    : -1;
 
 		clm_dprintf(STDOUT_FILENO, "%-8s  %-12s  %-24s  %5ldm  %s\n",
-		    id ? id : "?", name ? name : "?", model ? model : "?", mins,
-		    cwd ? cwd : "?");
+		    id ? id : "?", name ? name : "?",
+		    kind != NULL ? kind
+		        : model  ? model
+		                 : "?",
+		    mins, cwd ? cwd : "?");
 	}
 	return 0;
 }
 
-/* `clm peer send TARGET [TEXT...]`: one message to a running agent.
- * Without TEXT, or with "-", the message is standard input. */
-static int
-run_peer_send(int argc, char *argv[])
+/* Set by SIGINT and SIGTERM while a peer command waits. */
+static volatile sig_atomic_t peer_stop;
+
+static void
+peer_on_signal(int sig)
+{
+	(void)sig;
+	peer_stop = 1;
+}
+
+/* Let SIGINT and SIGTERM interrupt a blocking wait, so it can clean up. */
+static void
+peer_catch_signals(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = peer_on_signal;
+	(void)sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGINT, &sa, NULL);
+	(void)sigaction(SIGTERM, &sa, NULL);
+}
+
+/*
+ * Parse a seconds argument into milliseconds for clm_peer_listen_next:
+ * 0 means wait forever. Returns false if it is not a whole number.
+ */
+static bool
+peer_parse_secs(const char *s, int *ms)
+{
+	char *end;
+	long v;
+
+	errno = 0;
+	v = strtol(s, &end, 10);
+	if (errno != 0 || end == s || *end != '\0' || v < 0)
+		return false;
+	*ms = v == 0 ? -1 : v > INT_MAX / 1000 ? INT_MAX : (int)v * 1000;
+	return true;
+}
+
+/* Take "--opt VALUE" or "--opt=VALUE" at argv[*i]; NULL if not opt. */
+static const char *
+peer_opt(int argc, char *argv[], int *i, const char *opt)
+{
+	size_t n = strlen(opt);
+
+	if (strncmp(argv[*i], opt, n) != 0)
+		return NULL;
+	if (argv[*i][n] == '=')
+		return argv[*i] + n + 1;
+	if (argv[*i][n] != '\0' || *i + 1 >= argc)
+		return NULL;
+	return argv[++*i];
+}
+
+/* True if a live listener or session has the id `id`. */
+static bool
+peer_listening(const char *id)
+{
+	autofree char *text = clm_peer_list();
+	json_cleanup cJSON *peers = text != NULL ? cJSON_Parse(text) : NULL;
+	cJSON *e;
+
+	cJSON_ArrayForEach(e, peers)
+	{
+		const char *pid = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(e, "id"));
+
+		if (pid != NULL && strcmp(pid, id) == 0)
+			return true;
+	}
+	return false;
+}
+
+/* Read the message text from argv[first..] or, with none or "-", stdin. */
+static char *
+peer_read_text(int argc, char *argv[], int first)
 {
 	enum { TEXT_MAX = 8192 + 2 };
-	autofree char *text = NULL;
-	char from_name[128];
-	char to[64], err[128];
-	const char *user = getenv("USER");
+	char *text = malloc(TEXT_MAX);
 	size_t len = 0;
-	int r;
 
-	if (argc < 3) {
-		clm_dprintf(STDERR_FILENO,
-		    "usage: clm peer send TARGET [TEXT... | -]\n");
-		return 2;
-	}
-	text = malloc(TEXT_MAX);
-	if (text == NULL) {
-		clm_dprintf(STDERR_FILENO, "peer send: %s\n", strerror(errno));
-		return 1;
-	}
-	if (argc == 3 || (argc == 4 && strcmp(argv[3], "-") == 0)) {
-		len = 0;
+	if (text == NULL)
+		return NULL;
+	if (first == argc ||
+	    (first + 1 == argc && strcmp(argv[first], "-") == 0)) {
 		while (len < TEXT_MAX - 1) {
 			ssize_t rd =
 			    read(STDIN_FILENO, text + len, TEXT_MAX - 1 - len);
-			if (rd < 0) {
-				if (errno == EINTR)
-					continue;
-				break;
-			}
-			if (rd == 0)
+			if (rd < 0 && errno == EINTR)
+				continue;
+			if (rd <= 0)
 				break;
 			len += (size_t)rd;
 		}
 		if (len == TEXT_MAX - 1) {
 			clm_dprintf(
 			    STDERR_FILENO, "peer send: message too long\n");
-			return 1;
+			free(text);
+			return NULL;
 		}
 	} else {
-		for (int i = 3; i < argc; i++) {
+		for (int i = first; i < argc; i++) {
 			int n = snprintf(text + len, TEXT_MAX - len, "%s%s",
-			    i > 3 ? " " : "", argv[i]);
+			    i > first ? " " : "", argv[i]);
 
 			if (n < 0 || (size_t)n >= TEXT_MAX - len) {
 				clm_dprintf(STDERR_FILENO,
 				    "peer send: message too long\n");
-				return 1;
+				free(text);
+				return NULL;
 			}
 			len += (size_t)n;
 		}
 	}
-	if (len >= TEXT_MAX) /* unreachable; the read/format loops cap at -1 */
+	if (len >= TEXT_MAX) /* unreachable; the loops cap at -1 */
 		len = TEXT_MAX - 1;
 	text[len] = '\0';
 	while (len > 0 && text[len - 1] == '\n')
 		text[--len] = '\0';
-	if (len == 0) {
+	return text;
+}
+
+/*
+ * `clm peer send [--from ID | --wait SECS] TARGET [TEXT...]`: one message
+ * to a running agent. Without TEXT, or with "-", the message is stdin.
+ */
+static int
+run_peer_send(int argc, char *argv[])
+{
+	autofree char *text = NULL;
+	autofree char *reply = NULL;
+	char from_name[160];
+	char to[64], err[128];
+	const char *user = getenv("USER");
+	const char *from = NULL, *target;
+	int wait_ms = 0, i, r;
+	bool wait = false;
+
+	for (i = 2; i < argc && argv[i][0] == '-' && argv[i][1] == '-'; i++) {
+		const char *v;
+
+		if (strcmp(argv[i], "--") == 0) {
+			i++;
+			break;
+		}
+		if ((v = peer_opt(argc, argv, &i, "--from")) != NULL) {
+			from = v;
+		} else if ((v = peer_opt(argc, argv, &i, "--wait")) != NULL) {
+			if (!peer_parse_secs(v, &wait_ms)) {
+				clm_dprintf(STDERR_FILENO,
+				    "peer send: --wait takes seconds\n");
+				return 2;
+			}
+			wait = true;
+		} else {
+			clm_dprintf(STDERR_FILENO,
+			    "peer send: unknown option %s\n", argv[i]);
+			return 2;
+		}
+	}
+	if (i >= argc || (from != NULL && wait)) {
+		clm_dprintf(STDERR_FILENO,
+		    "usage: clm peer send [--from ID | --wait SECS] TARGET "
+		    "[TEXT... | -]\n");
+		return 2;
+	}
+	target = argv[i];
+	text = peer_read_text(argc, argv, i + 1);
+	if (text == NULL)
+		return 1;
+	if (text[0] == '\0') {
 		clm_dprintf(STDERR_FILENO, "peer send: empty message\n");
 		return 2;
 	}
-	/* The command line cannot take a reply, so the name says so. */
-	(void)snprintf(from_name, sizeof(from_name),
-	    "%s on the command line, who cannot receive replies",
-	    user != NULL ? user : "a user");
-	r = clm_peer_send(argv[2], CLM_PEER_CLI_ID, from_name, text, to,
-	    sizeof(to), err, sizeof(err));
+	if (from != NULL && !peer_listening(from)) {
+		clm_dprintf(STDERR_FILENO,
+		    "peer send: nothing listens on %s; start clm peer listen "
+		    "--name %s first\n",
+		    from, from);
+		return 1;
+	}
+
+	if (wait) {
+		(void)snprintf(from_name, sizeof(from_name),
+		    "%s on the command line", user != NULL ? user : "a user");
+		peer_catch_signals();
+		r = clm_peer_request(target, from_name, text, wait_ms, &reply,
+		    to, sizeof(to), err, sizeof(err));
+	} else if (from != NULL) {
+		(void)snprintf(from_name, sizeof(from_name),
+		    "%s on the command line, who reads replies to %s",
+		    user != NULL ? user : "a user", from);
+		r = clm_peer_send(target, from, from_name, text, to, sizeof(to),
+		    err, sizeof(err));
+	} else {
+		/* The command line cannot take a reply, so the name says so. */
+		(void)snprintf(from_name, sizeof(from_name),
+		    "%s on the command line, who cannot receive replies",
+		    user != NULL ? user : "a user");
+		r = clm_peer_send(target, CLM_PEER_CLI_ID, from_name, text, to,
+		    sizeof(to), err, sizeof(err));
+	}
 	if (r == -ENOENT) {
 		clm_dprintf(STDERR_FILENO,
-		    "peer send: no running agent matches %s\n", argv[2]);
+		    "peer send: no running agent matches %s\n", target);
 		return 1;
 	}
 	if (r == -EEXIST) {
 		clm_dprintf(STDERR_FILENO,
 		    "peer send: %s matches more than one agent; see clm peer "
 		    "list\n",
-		    argv[2]);
+		    target);
 		return 1;
 	}
+	if (r == -ETIMEDOUT && wait) {
+		clm_dprintf(STDERR_FILENO, "peer send: no reply from %s\n", to);
+		return 3;
+	}
+	if (r == -EINTR && wait)
+		return 1;
 	if (r < 0) {
 		clm_dprintf(STDERR_FILENO, "peer send: %s\n",
 		    err[0] != '\0' ? err : strerror(-r));
 		return 1;
 	}
-	if (r > 0)
+	if (wait)
+		clm_dprintf(STDOUT_FILENO, "%s\n", reply);
+	else if (r > 0)
 		clm_dprintf(STDOUT_FILENO,
 		    "sent to %s; it is busy and has not answered yet\n", to);
 	else
 		clm_dprintf(STDOUT_FILENO, "delivered to %s\n", to);
+	return 0;
+}
+
+/*
+ * `clm peer listen --name ID [--timeout SECS] [--count N] [--json]`: print
+ * the messages sent to ID until the count or the timeout is reached.
+ */
+static int
+run_peer_listen(int argc, char *argv[])
+{
+	struct clm_peer_listener *l = NULL;
+	const char *name = NULL;
+	int timeout_ms = -1, i, r = 0;
+	long count = 0, got = 0;
+	long long deadline = 0;
+	bool json = false;
+
+	for (i = 2; i < argc; i++) {
+		const char *v;
+
+		if (strcmp(argv[i], "--json") == 0) {
+			json = true;
+		} else if ((v = peer_opt(argc, argv, &i, "--name")) != NULL) {
+			name = v;
+		} else if ((v = peer_opt(argc, argv, &i, "--timeout")) !=
+		    NULL) {
+			if (!peer_parse_secs(v, &timeout_ms)) {
+				clm_dprintf(STDERR_FILENO,
+				    "peer listen: --timeout takes seconds\n");
+				return 2;
+			}
+		} else if ((v = peer_opt(argc, argv, &i, "--count")) != NULL) {
+			char *end;
+
+			count = strtol(v, &end, 10);
+			if (end == v || *end != '\0' || count < 0) {
+				clm_dprintf(STDERR_FILENO,
+				    "peer listen: --count takes a number\n");
+				return 2;
+			}
+		} else {
+			clm_dprintf(STDERR_FILENO,
+			    "peer listen: unknown argument %s\n", argv[i]);
+			return 2;
+		}
+	}
+	if (name == NULL) {
+		clm_dprintf(STDERR_FILENO,
+		    "usage: clm peer listen --name ID [--timeout SECS] "
+		    "[--count N] [--json]\n");
+		return 2;
+	}
+	r = clm_peer_listen_open(name, NULL, &l);
+	if (r == -EINVAL) {
+		clm_dprintf(STDERR_FILENO,
+		    "peer listen: %s is not a valid name; use letters, digits, "
+		    "'.', '_' and '-'\n",
+		    name);
+		return 2;
+	}
+	if (r < 0) {
+		clm_dprintf(STDERR_FILENO, "peer listen: %s: %s\n", name,
+		    r == -EADDRINUSE ? "a running agent already uses that name"
+		                     : strerror(-r));
+		return 1;
+	}
+	peer_catch_signals();
+	clm_dprintf(STDERR_FILENO, "listening as %s\n", name);
+	if (timeout_ms >= 0) {
+		struct timespec ts;
+
+		(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+		deadline = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000 +
+		    timeout_ms;
+	}
+	while (!peer_stop && (count == 0 || got < count)) {
+		struct clm_peer_msg msg;
+		int left = -1;
+
+		if (timeout_ms >= 0) {
+			struct timespec ts;
+			long long now;
+
+			(void)clock_gettime(CLOCK_MONOTONIC, &ts);
+			now =
+			    (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+			left = deadline > now ? (int)(deadline - now) : 0;
+		}
+		r = clm_peer_listen_next(l, left, NULL, &msg);
+		if (r < 0)
+			break;
+		got++;
+		if (json) {
+			json_cleanup cJSON *o = cJSON_CreateObject();
+			autofree char *s = NULL;
+
+			cJSON_AddStringToObject(o, "from", msg.from);
+			cJSON_AddStringToObject(o, "from_name", msg.from_name);
+			cJSON_AddStringToObject(o, "text", msg.text);
+			cJSON_AddBoolToObject(o, "reply", msg.wants_reply);
+			s = cJSON_PrintUnformatted(o);
+			if (s != NULL)
+				clm_dprintf(STDOUT_FILENO, "%s\n", s);
+		} else {
+			clm_dprintf(STDOUT_FILENO, "from %s (%s):\n%s\n\n",
+			    msg.from, msg.from_name, msg.text);
+		}
+		free(msg.text);
+	}
+	clm_peer_listen_close(l);
+	if (count > 0 && got < count) {
+		if (r == -ETIMEDOUT)
+			return 3;
+		return 1;
+	}
+	if (r < 0 && r != -ETIMEDOUT && r != -EINTR) {
+		clm_dprintf(STDERR_FILENO, "peer listen: %s\n", strerror(-r));
+		return 1;
+	}
 	return 0;
 }
 
@@ -1118,12 +1389,25 @@ peer_usage(int fd)
 {
 	clm_dprintf(fd,
 	    "usage: clm peer list [--json]\n"
-	    "       clm peer send TARGET [TEXT... | -]\n"
+	    "       clm peer send [--from ID | --wait SECS] TARGET "
+	    "[TEXT... | -]\n"
+	    "       clm peer listen --name ID [--timeout SECS] [--count N] "
+	    "[--json]\n"
 	    "       clm peer -h\n"
-	    "  list   show the running clm sessions of this user\n"
-	    "  send   deliver one message to the session TARGET names: any\n"
-	    "         part of its id, or its whole id or name. Without TEXT,\n"
-	    "         or with -, the message is read from standard input\n");
+	    "  list     show the running clm sessions and listeners of this "
+	    "user\n"
+	    "  send     deliver one message to the session TARGET names: any\n"
+	    "           part of its id, or its whole id or name. Without "
+	    "TEXT,\n"
+	    "           or with -, the message is read from standard input\n"
+	    "    --from ID    sign it as ID, so replies reach clm peer listen\n"
+	    "                 --name ID\n"
+	    "    --wait SECS  wait for one reply and print it; 0 waits "
+	    "forever.\n"
+	    "                 Exits 3 if no reply comes in time\n"
+	    "  listen   print the messages sent to ID until N arrive or SECS\n"
+	    "           pass; 0 or no option means no limit. Exits 3 if fewer\n"
+	    "           than N arrive in time\n");
 }
 
 /* `clm peer COMMAND ...`: talk to the running clm sessions. */
@@ -1137,6 +1421,8 @@ run_peer(int argc, char *argv[])
 		return run_peer_list(argc - 1, argv + 1);
 	if (cmd != NULL && strcmp(cmd, "send") == 0)
 		return run_peer_send(argc - 1, argv + 1);
+	if (cmd != NULL && strcmp(cmd, "listen") == 0)
+		return run_peer_listen(argc - 1, argv + 1);
 	if (cmd != NULL &&
 	    (strcmp(cmd, "-h") == 0 || strcmp(cmd, "--help") == 0)) {
 		peer_usage(STDOUT_FILENO);
