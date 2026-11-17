@@ -413,6 +413,9 @@ A headless or
 run gets the same two tools but binds no socket of its own: it can find
 and message the agents that are running, and exits too quickly to be
 worth answering.
+Its messages come from
+.Dq cli ,
+which cannot receive replies.
 .Pp
 A delivered message reaches the receiving agent at its next model call,
 the same way typed input does, and appears in its transcript marked as
@@ -437,8 +440,9 @@ It removes the sockets of sessions that died.
 .Nm Cm send Ar target Ar text
 delivers one message from the shell.
 .Ar target
-is any part of a session id or a whole session name, and must match one
-session.
+is any part of a session id, or a whole session id or name, and must
+match one session.
+A whole id or name wins over a part of an id.
 Without
 .Ar text ,
 or with

@@ -55,9 +55,10 @@ CLM_API char *clm_peer_list(void);
 
 /*
  * Send text, signed from/from_name, to the one agent that target names (any
- * part of its session id, or its whole name); to gets its full id. Returns
- * 0, -ENOENT (no match), -EEXIST (several), -EMSGSIZE, or another negative
- * errno; err holds the recipient's reason when it refuses.
+ * part of its session id, or its whole id or name, which win over a part);
+ * to gets its full id. Returns 0, -ENOENT (no match), -EEXIST (several),
+ * -EMSGSIZE, or another negative errno; err holds the recipient's reason
+ * when it refuses.
  */
 CLM_API int clm_peer_send(const char *target, const char *from,
     const char *from_name, const char *text, char *to, size_t tolen, char *err,

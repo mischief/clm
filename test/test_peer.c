@@ -189,7 +189,7 @@ test_peer(void *arg)
 	struct clm_cfg cfg = {0};
 	struct clm_host *host = NULL;
 	struct clm_agent *agent = NULL;
-	struct clm_peer *peer = NULL;
+	struct clm_peer *peer = NULL, *peer2 = NULL;
 	char *line, *big;
 	int i, n, accepted = 0;
 
@@ -242,6 +242,7 @@ test_peer(void *arg)
 	CHECK(strcmp(last_text, "via api") == 0, "clm_peer_send text intact");
 	CHECK(send_api(loop, "nobody", 0) == -ENOENT, "unknown target");
 	CHECK(send_api(loop, "testpeer", 1) == 0, "clm_peer_list sees it");
+	CHECK(send_api(loop, "", 0) == -ENOENT, "an empty target matches none");
 
 	/* Escaping grows these past the raw text limit on the wire. */
 	big = malloc(8194);
@@ -277,6 +278,17 @@ test_peer(void *arg)
 	free(big);
 	CHECK(send_api(loop, "testpeer", 0) == 0,
 	    "the recipient still works after an oversized line");
+
+	/* A whole id wins over a part of a longer one. */
+	CHECK(clm_peer_start(agent, loop, "xtestpeerx", "other", "m", NULL,
+	          NULL, &peer2) == 0,
+	    "start a second peer");
+	CHECK(send_api(loop, "testpeer", 0) == 0,
+	    "a whole id wins over a part of another");
+	CHECK(
+	    send_api(loop, "stpe", 0) == -EEXIST, "a shared part is ambiguous");
+	clm_peer_free(peer2);
+	peer2 = NULL;
 
 	/* Let the turns the deliveries started fail and unwind: freeing the
 	 * agent under an in-flight request leaks it. */

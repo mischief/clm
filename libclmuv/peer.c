@@ -112,10 +112,13 @@ deliver(
 	autofree char *framed = NULL;
 	int r;
 
+	/* Nothing listens on an empty id either. */
+	if (from[0] == '\0')
+		from = CLM_PEER_CLI_ID;
 	if (strcmp(from, CLM_PEER_CLI_ID) == 0)
 		r = asprintf(&framed,
 		    "[message from agent %s (%s)]\n%s\n"
-		    "(This came from clm send, which cannot receive messages; "
+		    "(The sender cannot receive messages; "
 		    "answer in your normal reply.)",
 		    from, name != NULL ? name : "?", text);
 	else
@@ -517,42 +520,49 @@ list_peers(const char *dir, const char *self_id)
 	return arr;
 }
 
-/* Resolve a caller-supplied target (any part of a session id, or a whole
- * name) to a full session id. *nhits says how many peers matched; the id is
- * returned only when exactly one did. */
+/*
+ * Resolve a caller-supplied target to a full session id. A whole id or a
+ * whole name wins over a part of an id. *nhits says how many peers matched
+ * at the level that decided; the id is returned only when exactly one did.
+ */
 static char *
 resolve_target(
     const char *dir, const char *self_id, const char *want, int *nhits)
 {
-	json_cleanup cJSON *peers = list_peers(dir, self_id);
+	json_cleanup cJSON *peers = NULL;
 	cJSON *e;
-	char *hit = NULL;
-	int hits = 0;
+	const char *exact = NULL, *part = NULL;
+	int nexact = 0, npart = 0;
 
 	*nhits = 0;
-	if (peers == NULL || want == NULL)
+	if (want == NULL || want[0] == '\0')
+		return NULL;
+	peers = list_peers(dir, self_id);
+	if (peers == NULL)
 		return NULL;
 	cJSON_ArrayForEach(e, peers)
 	{
 		cJSON *id = cJSON_GetObjectItemCaseSensitive(e, "id");
 		cJSON *name = cJSON_GetObjectItemCaseSensitive(e, "name");
-		bool match =
-		    cJSON_IsString(id) && strstr(id->valuestring, want) != NULL;
 
-		if (!match && cJSON_IsString(name))
-			match = strcmp(name->valuestring, want) == 0;
-		if (!match)
+		if (!cJSON_IsString(id))
 			continue;
-		hits++;
-		if (hits == 1)
-			hit = strdup(id->valuestring);
+		if (strcmp(id->valuestring, want) == 0 ||
+		    (cJSON_IsString(name) &&
+		        strcmp(name->valuestring, want) == 0)) {
+			if (nexact++ == 0)
+				exact = id->valuestring;
+		} else if (strstr(id->valuestring, want) != NULL) {
+			if (npart++ == 0)
+				part = id->valuestring;
+		}
 	}
-	*nhits = hits;
-	if (hits != 1) {
-		free(hit);
-		return NULL;
+	if (nexact > 0) {
+		*nhits = nexact;
+		return nexact == 1 ? strdup(exact) : NULL;
 	}
-	return hit;
+	*nhits = npart;
+	return npart == 1 ? strdup(part) : NULL;
 }
 
 /*
@@ -683,13 +693,16 @@ tool_agent_send(struct clm_tool_invocation *inv, void *user)
 	}
 	if (strcmp(to->valuestring, CLM_PEER_CLI_ID) == 0) {
 		clm_tool_fail(inv,
-		    "cli is a person who used clm send and cannot receive "
-		    "messages; put your answer in your normal reply");
+		    "cli is a sender that cannot receive messages; put your "
+		    "answer in your normal reply");
 		return;
 	}
+	/* A client-only run has no socket, so it signs as one that cannot
+	 * take a reply. */
 	r = send_message(the_peer->dir, the_peer->id, to->valuestring,
-	    the_peer->id, the_peer->name, text->valuestring, id, sizeof(id),
-	    err, sizeof(err));
+	    the_peer->id[0] != '\0' ? the_peer->id : CLM_PEER_CLI_ID,
+	    the_peer->name, text->valuestring, id, sizeof(id), err,
+	    sizeof(err));
 	if (r == -ENOENT || r == -EEXIST) {
 		clm_tool_fail(
 		    inv, "no single agent matches that id; call agents_list");
