@@ -145,7 +145,8 @@ apply_insert(struct ui *u, size_t wstart, size_t wlen, size_t replace_off,
 static void
 list_plain(struct ui *u, const char *header, const char *const *items, size_t n)
 {
-	size_t cap = (header != NULL ? strlen(header) + 3 : 1);
+	/* "\n", or "\n<header>\n", plus the terminator. */
+	size_t cap = (header != NULL ? strlen(header) + 3 : 2);
 	size_t off = 0;
 	int wrote;
 
@@ -209,6 +210,9 @@ list_columns(struct ui *u, const char *const *items, size_t n,
 		if ((i + 1) % cols == 0 || i + 1 == n)
 			blen += snprintf(buf + blen, 4096 - (size_t)blen, "\n");
 	}
+	/* A listing cut short for space still ends its line. */
+	if (blen > 0 && buf[blen - 1] != '\n')
+		(void)snprintf(buf + blen, 4096 - (size_t)blen, "\n");
 	ui_push(u, ST_META, buf);
 }
 

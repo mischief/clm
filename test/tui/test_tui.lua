@@ -513,6 +513,18 @@ tests.effort = function(url)
 	t:pump(0.5)
 	check(has(t:text(), "/effort"), "effort: command name completes")
 	t:send(driver.CTRL_U)
+	t:send("/effort \t")
+	t:pump(0.5)
+	-- A second listing stays apart from the first.
+	local blank_after = false
+	local l = body(t)
+	for i = 1, #l - 1 do
+		if trim(l[i]) == "default" then
+			blank_after = trim(l[i + 1]) == ""
+		end
+	end
+	check(blank_after, "effort: a blank line ends each TAB listing")
+	t:send(driver.CTRL_U)
 	t:close()
 end
 
