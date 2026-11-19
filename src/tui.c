@@ -3314,6 +3314,176 @@ front_opts(struct ui *u, const struct clm_cfg *cfg, struct clm_front_opts *fo)
 	fo->status_user = u;
 }
 
+char *
+tui_plugin_dir(const struct ui *u)
+{
+	if (u->plugin_dir != NULL)
+		return strdup(u->plugin_dir);
+	return xdg_config_path("clm/plugins");
+}
+
+/* True while a turn or a compaction runs: the tool list must not change. */
+static bool
+agent_working(const struct ui *u)
+{
+	enum clm_agent_state st = clm_agent_get_state(u->fa.agent);
+
+	return u->busy || u->compacting || st == CLM_STATE_THINKING ||
+	    st == CLM_STATE_CALLING_TOOL || st == CLM_STATE_RATE_LIMITED;
+}
+
+/* True when the history holds more than the system prompt. */
+static bool
+has_history(const struct ui *u)
+{
+	const struct clm_history *h = clm_agent_get_history(u->fa.agent);
+	const struct clm_message *m;
+
+	if (h == NULL)
+		return false;
+	TAILQ_FOREACH(m, h, entries)
+	{
+		if (m->role != CLM_ROLE_SYSTEM)
+			return true;
+	}
+	return false;
+}
+
+/* Add name to the -P list, so a /agent switch loads the plugin again. */
+static void
+remember_plugin(struct ui *u, const char *name)
+{
+	size_t n = 0;
+	char **list;
+
+	while (u->opt_plugins != NULL && u->opt_plugins[n] != NULL)
+		n++;
+	list = (char **)calloc(n + 2, sizeof(*list));
+	if (list == NULL)
+		return;
+	for (size_t i = 0; i < n; i++) {
+		list[i] = strdup(u->opt_plugins[i]);
+		if (list[i] == NULL)
+			goto fail;
+	}
+	list[n] = strdup(name);
+	if (list[n] == NULL)
+		goto fail;
+	clm_lua_cfg_free_str_list(u->opt_owned);
+	u->opt_owned = list;
+	u->opt_plugins = (const char *const *)list;
+	return;
+fail:
+	clm_lua_cfg_free_str_list(list);
+}
+
+static void
+plugin_load_now(struct ui *u, const char *name)
+{
+	autofree char *dir = tui_plugin_dir(u);
+	char msg[160];
+
+	if (dir == NULL) {
+		ui_push(u, ST_ERROR, "\nplugin: no plugin directory\n");
+		return;
+	}
+	if (agent_working(u)) {
+		ui_push(u, ST_ERROR, "\nplugin: wait for the turn to end\n");
+		return;
+	}
+	ui_push(u, ST_META, "\n");
+	if (clm_cli_load_plugin(u->fa.lua_env, dir, name, cb_mcp_status, u) < 0)
+		return;
+	remember_plugin(u, name);
+	(void)snprintf(msg, sizeof(msg), "[plugin %s loaded]\n", name);
+	ui_push(u, ST_META, msg);
+}
+
+/*
+ * Answer the /plugin load confirmation. Returns false when ch is not an
+ * answer key; the prompt then stays.
+ */
+static bool
+answer_plugin_confirm(struct ui *u, int ch)
+{
+	autofree char *name = NULL;
+
+	if (ch != 'y' && ch != 'Y' && ch != 'n' && ch != 'N' && ch != 27)
+		return false;
+	name = u->plugin_confirm;
+	u->plugin_confirm = NULL;
+	if (ch == 'y' || ch == 'Y') {
+		ui_push(u, ST_PERM, "-> load\n");
+		plugin_load_now(u, name);
+	} else {
+		ui_push(u, ST_PERM, "-> cancelled\n");
+	}
+	u->dirty = true;
+	return true;
+}
+
+static void
+plugin_list_cb(const char *path, void *user)
+{
+	struct ui *u = user;
+	const char *base = strrchr(path, '/');
+	char line[300];
+
+	base = base != NULL ? base + 1 : path;
+	(void)snprintf(
+	    line, sizeof(line), "  %.*s\n", (int)strcspn(base, "."), base);
+	ui_push(u, ST_META, line);
+}
+
+static void
+cmd_plugin(struct ui *u, const char *arg)
+{
+	size_t vlen;
+	const char *name;
+
+	if (arg == NULL)
+		arg = "";
+	vlen = strcspn(arg, " ");
+	name = arg + vlen + strspn(arg + vlen, " ");
+	if (vlen == 0 || (vlen == 4 && strncmp(arg, "list", 4) == 0)) {
+		ui_push(u, ST_META, "\nloaded plugins:\n");
+		clm_lua_plugins(u->fa.lua_env, plugin_list_cb, u);
+		return;
+	}
+	if (vlen != 4 || strncmp(arg, "load", 4) != 0) {
+		ui_push(u, ST_ERROR, "\nusage: /plugin [list | load <name>]\n");
+		return;
+	}
+	if (name[0] == '\0') {
+		ui_push(u, ST_ERROR, "\nusage: /plugin load <name>\n");
+		return;
+	}
+	if (u->fa.lua_env == NULL) {
+		ui_push(u, ST_ERROR, "\nplugin: lua plugins did not start\n");
+		return;
+	}
+	if (agent_working(u)) {
+		ui_push(u, ST_ERROR, "\nplugin: wait for the turn to end\n");
+		return;
+	}
+	/* New tools change the request prefix, so the provider's prompt
+	 * cache for this conversation is lost once. Ask first. */
+	if (has_history(u)) {
+		free(u->plugin_confirm);
+		u->plugin_confirm = strdup(name);
+		if (u->plugin_confirm == NULL)
+			return;
+		ui_push(u, ST_PERM, "\nload plugin ");
+		ui_push(u, ST_PERM, name);
+		ui_push(u, ST_PERM,
+		    "? its tools reset the prompt cache once\n"
+		    "(y) load  (n) cancel\n");
+		u->dirty = true;
+		return;
+	}
+	plugin_load_now(u, name);
+}
+
 static void
 cmd_agent(struct ui *u, const char *arg)
 {
@@ -4113,6 +4283,8 @@ const struct ui_command ui_commands[] = {
     {"output", NULL, "[full|short]", "tool output/command detail (^O)",
         cmd_output},
     {"compact", NULL, "", "summarize old turns to free context", cmd_compact},
+    {"plugin", NULL, "[list|load <name>]",
+        "list plugins, or load an opt-in plugin", cmd_plugin},
 #ifdef CLM_OAUTH
     {"oauth", NULL, "login|finish <p>", "subscription OAuth login", cmd_oauth},
 #endif
@@ -4762,6 +4934,12 @@ handle_keys(struct ui *u)
 		 * Permission-input mode: while a tool authorization is pending,
 		 * the next key answers it and nothing else is processed.
 		 */
+		/* The /plugin load confirmation takes keys the same way. */
+		if (u->plugin_confirm != NULL && r != KEY_CODE_YES) {
+			(void)answer_plugin_confirm(u, (int)wch);
+			continue;
+		}
+
 		if (u->perm_showing && r != KEY_CODE_YES) {
 			if (answer_permission(u, (int)wch))
 				continue;
@@ -5525,6 +5703,8 @@ tui_run(const struct clm_cfg *cfg, const char *plugin_dir,
 		free(u->segs[i].text);
 	free(u->segs);
 	free((void *)u->perm_queue);
+	free(u->plugin_confirm);
+	clm_lua_cfg_free_str_list(u->opt_owned);
 	for (size_t i = 0; i < u->nrsegs; i++) {
 		if (u->rsegs[i].owned)
 			free(u->rsegs[i].text);

@@ -814,6 +814,114 @@ source_model_names(
 	}
 }
 
+struct loaded_paths {
+	const char *path;
+	bool found;
+};
+
+static void
+loaded_path_cb(const char *path, void *user)
+{
+	struct loaded_paths *lp = user;
+
+	if (strcmp(path, lp->path) == 0)
+		lp->found = true;
+}
+
+/* Add the opt-in plugins in dir/opt that match prefix and are not loaded. */
+static size_t
+match_opt_plugins(struct ui *u, const char *dir, const char *prefix,
+    size_t typed, const char **matches)
+{
+	autofree char *optdir = NULL;
+	struct dirent *ent;
+	size_t n = 0;
+	DIR *d;
+
+	if (asprintf(&optdir, "%s/opt", dir) < 0)
+		return 0;
+	d = opendir(optdir);
+	if (d == NULL)
+		return 0;
+	while ((ent = readdir(d)) != NULL && n < MAX_CANDIDATES) {
+		size_t len = strlen(ent->d_name);
+		struct loaded_paths lp = {NULL, false};
+		autofree char *path = NULL;
+		char *name;
+
+		if (len <= 4 || strcmp(ent->d_name + len - 4, ".lua") != 0 ||
+		    ent->d_name[0] == '.' ||
+		    strncmp(ent->d_name, prefix, typed) != 0)
+			continue;
+		if (asprintf(&path, "%s/%s", optdir, ent->d_name) < 0) {
+			path = NULL;
+			continue;
+		}
+		lp.path = path;
+		clm_lua_plugins(u->fa.lua_env, loaded_path_cb, &lp);
+		if (lp.found)
+			continue;
+		name = strndup(ent->d_name, len - 4);
+		if (name != NULL)
+			matches[n++] = name;
+	}
+	closedir(d);
+	return n;
+}
+
+/* /plugin: the verb, then for "load" an opt-in plugin name. */
+static void
+source_plugin_args(
+    struct ui *u, uint64_t generation, size_t wstart, size_t wlen)
+{
+	static const char *const verbs[] = {"list", "load"};
+	const char *prefix = u->input + wstart;
+	const char *matches[MAX_CANDIDATES];
+	const char *verb = NULL;
+	size_t words = 0, vlen = 0, n = 0;
+	bool inword = false;
+
+	(void)generation;
+	/* Word 0 is "plugin"; word 1 is the verb. */
+	for (size_t i = 1; i < wstart; i++) {
+		if (u->input[i] == ' ') {
+			inword = false;
+		} else if (!inword) {
+			words++;
+			inword = true;
+			if (words == 2)
+				verb = u->input + i;
+		}
+	}
+	if (verb != NULL)
+		vlen = strcspn(verb, " ");
+
+	if (words == 1) {
+		for (size_t i = 0; i < 2; i++)
+			if (strncmp(verbs[i], prefix, wlen) == 0)
+				matches[n++] = verbs[i];
+		if (n == 0)
+			return;
+		if (n > 1)
+			list_plain(u, NULL, matches, n);
+		apply_insert(u, wstart, wlen, 0, matches, n, wlen, ' ');
+	} else if (words == 2 && vlen == 4 && strncmp(verb, "load", 4) == 0) {
+		autofree char *dir = tui_plugin_dir(u);
+
+		if (dir == NULL)
+			return;
+		n = match_opt_plugins(u, dir, prefix, wlen, matches);
+		if (n == 0)
+			return;
+		qsort((void *)matches, n, sizeof(matches[0]), strp_cmp);
+		if (n > 1)
+			list_plain(u, NULL, matches, n);
+		apply_insert(u, wstart, wlen, 0, matches, n, wlen, '\0');
+		for (size_t i = 0; i < n; i++)
+			free((char *)matches[i]);
+	}
+}
+
 /* /effort's levels: a fixed list, since the accepted set is the backend's
  * business and clm passes the string through. */
 static void
@@ -860,6 +968,7 @@ static const struct arg_source arg_sources[] = {
     {"provider", source_provider_names},
     {"model", source_model_names},
     {"effort", source_effort_levels},
+    {"plugin", source_plugin_args},
 #ifdef CLM_OAUTH
     {"oauth", source_oauth_args},
 #endif

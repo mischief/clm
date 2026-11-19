@@ -1439,7 +1439,26 @@ clm_lua_load_plugin(struct clm_lua_env *env, const char *dir, const char *name)
 		return -errno;
 	if (!S_ISREG(st.st_mode))
 		return -EINVAL;
+	{
+		struct clm_lua_plugin *p;
+
+		TAILQ_FOREACH(p, &env->plugins, entry)
+		{
+			if (strcmp(p->path, path) == 0)
+				return -EEXIST;
+		}
+	}
 	return load_one_plugin(env, path);
+}
+
+CLM_API void
+clm_lua_plugins(struct clm_lua_env *env, clm_lua_plugin_fn fn, void *user)
+{
+	struct clm_lua_plugin *p;
+
+	if (env == NULL || fn == NULL)
+		return;
+	TAILQ_FOREACH(p, &env->plugins, entry) { fn(p->path, user); }
 }
 
 struct command_walk {

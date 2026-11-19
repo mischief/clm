@@ -103,7 +103,9 @@ struct ui {
 	struct clm_lua_cfg *lcfg;       /* kept alive for /agent switching */
 	const char *plugin_dir;         /* NULL = use XDG default */
 	const char *const *opt_plugins; /* -P names, NULL-terminated */
-	struct clm_session *session;    /* NULL = session logging disabled */
+	char **opt_owned;     /* opt_plugins after /plugin load, or NULL */
+	char *plugin_confirm; /* /plugin load awaiting y/n, or NULL */
+	struct clm_session *session; /* NULL = session logging disabled */
 	/* The agent's system prompt suffix: host facts, the scratch dir and
 	 * the session id. It follows the session. */
 	char *host_block;
@@ -306,6 +308,9 @@ void ui_push(struct ui *u, enum ui_style style, const char *text);
 /* Make room for `need` bytes plus a terminator in u->input. False on OOM,
  * leaving the buffer as it was. */
 bool ui_input_reserve(struct ui *u, size_t need);
+
+/* The plugin directory: -p, or the XDG default. Free the result. */
+char *tui_plugin_dir(const struct ui *u);
 
 /* If input[input_pos - 1] is a ':' that closes a ":shortcode:" run right
  * behind the cursor, replace that whole span with the looked-up emoji

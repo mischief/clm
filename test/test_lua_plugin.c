@@ -321,6 +321,16 @@ test_nonexistent_dir(void)
 	return 0;
 }
 
+static void
+count_extra(const char *path, void *user)
+{
+	const char *tail = "/opt/extra.lua";
+	size_t n = strlen(path), m = strlen(tail);
+
+	if (n >= m && strcmp(path + n - m, tail) == 0)
+		(*(int *)user)++;
+}
+
 static int
 tool_registered(struct clm_agent *agent, const char *name)
 {
@@ -1171,6 +1181,14 @@ test_exec_and_opt_plugins(void)
 	CHECK(clm_lua_load_plugin(env, "test/plugins_exec", "extra") == 0,
 	    "opt plugin loads by name");
 	CHECK(tool_registered(agent, "opt_extra"), "opt plugin tool");
+	CHECK(clm_lua_load_plugin(env, "test/plugins_exec", "extra") == -EEXIST,
+	    "opt plugin loads once");
+	{
+		int seen = 0;
+
+		clm_lua_plugins(env, count_extra, &seen);
+		CHECK(seen == 1, "clm_lua_plugins lists the opt plugin once");
+	}
 
 	canned_reply(srv,
 	    "{\"choices\":[{\"finish_reason\":\"tool_calls\","

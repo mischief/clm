@@ -40,10 +40,19 @@ CLM_API int clm_lua_load_plugins(struct clm_lua_env *env, const char *dir);
 /*
  * Load one opt-in plugin, <dir>/opt/<name>.lua. clm_lua_load_plugins skips
  * the opt directory, so these load only when named. Returns 0, -ENOENT when
- * the file is missing, or another negative errno.
+ * the file is missing, -EEXIST when it is already loaded, or another
+ * negative errno.
  */
 CLM_API int clm_lua_load_plugin(
     struct clm_lua_env *env, const char *dir, const char *name);
+
+/*
+ * Call fn with the file path of each loaded plugin, in load order. The path
+ * is valid only during the call. Safe to call with NULL.
+ */
+typedef void (*clm_lua_plugin_fn)(const char *path, void *user);
+CLM_API void clm_lua_plugins(
+    struct clm_lua_env *env, clm_lua_plugin_fn fn, void *user);
 
 /*
  * The slash commands plugins added with clm.command_register, in load

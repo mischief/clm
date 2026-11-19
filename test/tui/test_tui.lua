@@ -1187,6 +1187,84 @@ tests.plugin_commands = function(url)
 	t:close()
 end
 
+tests.plugin_load = function(url)
+	-- /plugin load adds an opt-in plugin while clm runs. With history it
+	-- asks first, since new tools reset the prompt cache.
+	local dir = STATE_HOME .. "/plugins-load"
+	local reqlog = STATE_HOME .. "/plugin-requests.jsonl"
+
+	sys.mkdir(dir)
+	sys.mkdir(dir .. "/opt")
+	for _, name in ipairs({ "demo", "demo2" }) do
+		local f = assert(io.open(dir .. "/opt/" .. name .. ".lua", "w"))
+		f:write(string.format([=[
+clm.tool_register("%s_tool", {
+    description = "test tool",
+    params_schema = { type = "object", properties = {} },
+    invoke = function(args, ctx) ctx:complete("ok") end,
+})
+]=], name))
+		f:close()
+	end
+
+	mock.request_log(reqlog)
+	local t = driver.new(BIN, url,
+	    { rows = 40, cols = 100, args = { "-p", dir } })
+	t:wait_for("online", 8)
+
+	t:send("/plugin lo\t")
+	t:pump(0.4)
+	check(has(last_line(t), "/plugin load"),
+	    "plugin_load: TAB completes the verb")
+	t:send("\t")
+	t:pump(0.4)
+	check(has(t:text(), "demo") and has(t:text(), "demo2"),
+	    "plugin_load: TAB lists the opt-in plugins")
+	t:send("\21/plugin load demo\r")
+	check(t:wait_for("[plugin demo loaded]", 5),
+	    "plugin_load: an empty session loads without asking")
+	t:send("/plugin load de\t")
+	t:pump(0.4)
+	check(has(last_line(t), "/plugin load demo2"),
+	    "plugin_load: TAB leaves out a loaded plugin")
+	t:send("\21/plugin load demo\r")
+	check(t:wait_for("already loaded", 5),
+	    "plugin_load: a second load is refused")
+
+	t:send("hello\r")
+	t:wait_for("Yellow", 15)
+	t:send("/plugin load demo2\r")
+	check(t:wait_for("reset the prompt cache", 5),
+	    "plugin_load: with history it asks first")
+	t:send("n")
+	check(t:wait_for("-> cancelled", 5), "plugin_load: n cancels")
+	t:send("/plugin load demo2\r")
+	t:wait_for("(y) load", 5)
+	t:send("y")
+	check(t:wait_for("[plugin demo2 loaded]", 5), "plugin_load: y loads")
+	t:send("/plugin\r")
+	t:pump(0.5)
+	check(has(t:text(), "loaded plugins:"), "plugin_load: /plugin lists")
+
+	t:send("again\r")
+	t:pump(3.0)
+	t:close()
+	mock.request_log(nil)
+	local reqs = {}
+	for ln in (read_file(reqlog) or ""):gmatch("[^\n]+") do
+		local seen = {}
+		for _, tool in ipairs(json.decode(ln).tools or {}) do
+			seen[(tool["function"] or tool).name] = true
+		end
+		reqs[#reqs + 1] = seen
+	end
+	check(#reqs >= 2, "plugin_load: two requests reached the server")
+	check(reqs[1] and reqs[1].demo_tool and not reqs[1].demo2_tool,
+	    "plugin_load: the first request offers only demo_tool")
+	check(reqs[#reqs] and reqs[#reqs].demo_tool and reqs[#reqs].demo2_tool,
+	    "plugin_load: the last request offers both tools")
+end
+
 tests.narrow_status = function(url)
 	-- A narrow status bar drops the least useful pieces first, and the
 	-- live status and the gauge stay longest.
@@ -1566,7 +1644,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"session_compact", "clear_gauge", "scratch", "scratch_clear", "peers",
 	"agent_switch",
 	"allow_all",
-	"help_popup", "narrow_status", "plugin_commands",
+	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
 	"mcp_spawn_fail" }
 
 local selected = {}
