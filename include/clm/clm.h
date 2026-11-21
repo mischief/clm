@@ -223,8 +223,8 @@ enum clm_tool_flags {
 	 * schema sent to the model. */
 	CLM_TOOL_HIDDEN = 1 << 3,
 
-	/* The tool returns images. It is not advertised to a model known not
-	 * to take them (see clm_cfg.vision). */
+	/* The tool returns images. It is advertised only to a model known to
+	 * take them (see clm_cfg.vision). */
 	CLM_TOOL_VISION = 1 << 4,
 
 	/* The tool returns audio. It is advertised only to a model known to
@@ -321,7 +321,7 @@ struct clm_cfg {
 	/* Provider-specific overrides (0 = use defaults) */
 	int64_t context_size; /* override ctx_max (tokens) */
 	/* Whether the model takes images: 1 yes, -1 no, 0 unknown (clm asks
-	 * the server, and sends images when it cannot tell). */
+	 * the server). Tool images go only to a model known to take them. */
 	int vision;
 	int autocompact_pct;
 	/* Compact once the conversation reaches this many tokens, whatever

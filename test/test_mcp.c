@@ -106,6 +106,7 @@ make_agent(struct state *st, struct canned_server *model)
 	cfg.base_url = url;
 	cfg.provider = CLM_PROVIDER_OPENAI;
 	cfg.model = "test-model";
+	cfg.vision = 1; /* the image tests check what reaches the model */
 
 	r = clm_host_uv_new(st->loop, &st->host);
 	if (r != 0)

@@ -139,23 +139,37 @@ clm_parse_models_ctx_for(const char *body, const char *model, int64_t *ctx_out)
 }
 
 /*
- * Whether a catalogue entry takes an input: 1 when its "capabilities" list
- * (llama.cpp, lgml) holds one of caps, or OpenRouter's
- * architecture.input_modalities holds mod; -1 when a list is there without
- * it; 0 when the entry has neither list.
+ * Whether a catalogue entry takes an input: 1 when it says so, -1 when it
+ * lists inputs without mod, 0 when it lists none. Sources: a "capabilities"
+ * array holding one of caps (llama.cpp, lgml), an "input_modalities" array
+ * on the entry (Inception) or under "architecture" (OpenRouter), or a
+ * "capabilities" object with "<mod>_input": {"supported": bool} (Anthropic).
  */
 static int
 entry_input(const cJSON *item, const char *const *caps, const char *mod)
 {
-	const cJSON *lists[2] = {
+	const cJSON *obj =
+	    cJSON_GetObjectItemCaseSensitive(item, "capabilities");
+
+	if (cJSON_IsObject(obj)) {
+		char key[32];
+		const cJSON *sup;
+
+		(void)snprintf(key, sizeof(key), "%s_input", mod);
+		sup = cJSON_GetObjectItemCaseSensitive(
+		    cJSON_GetObjectItemCaseSensitive(obj, key), "supported");
+		return cJSON_IsTrue(sup) ? 1 : -1;
+	}
+	const cJSON *lists[3] = {
 	    cJSON_GetObjectItemCaseSensitive(item, "capabilities"),
 	    cJSON_GetObjectItemCaseSensitive(
 	        cJSON_GetObjectItemCaseSensitive(item, "architecture"),
 	        "input_modalities"),
+	    cJSON_GetObjectItemCaseSensitive(item, "input_modalities"),
 	};
 	int r = 0;
 
-	for (size_t l = 0; l < 2; l++) {
+	for (size_t l = 0; l < 3; l++) {
 		const cJSON *c;
 
 		if (!cJSON_IsArray(lists[l]))
@@ -165,7 +179,7 @@ entry_input(const cJSON *item, const char *const *caps, const char *mod)
 		{
 			if (!cJSON_IsString(c))
 				continue;
-			if (l == 1 && strcmp(c->valuestring, mod) == 0)
+			if (l > 0 && strcmp(c->valuestring, mod) == 0)
 				return 1;
 			for (const char *const *p = caps; l == 0 && *p != NULL;
 			    p++)

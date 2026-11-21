@@ -383,6 +383,7 @@ test_read_image(uv_loop_t *loop)
 	CHECK(write_test_png(img), "read_image: temp png");
 
 	st.loop = loop;
+	st.vision = 1;
 	srv = canned_start(loop);
 	CHECK(srv != NULL, "canned_start");
 	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", img);
@@ -398,7 +399,7 @@ test_read_image(uv_loop_t *loop)
 	    "read_image: text names type and size");
 	CHECK(req != NULL &&
 	        strstr(req, "\"name\":\"read_image\",\"desc") != NULL,
-	    "read_image: offered when image input is unknown");
+	    "read_image: offered when the model takes images");
 	CHECK(req != NULL &&
 	        strstr(req, "\"url\":\"data:image/png;base64,iVBORw0KGgo") !=
 	            NULL,
@@ -505,6 +506,7 @@ test_read_image_responses(uv_loop_t *loop)
 	CHECK(write_test_png(img), "read_image responses: temp png");
 
 	st.loop = loop;
+	st.vision = 1;
 	st.provider = CLM_PROVIDER_OPENAI_RESPONSES;
 	srv = canned_start(loop);
 	(void)snprintf(reply, sizeof(reply),
@@ -572,6 +574,7 @@ test_read_image_anthropic(uv_loop_t *loop)
 
 	CHECK(write_test_png(img), "read_image anthropic: temp png");
 	st.loop = loop;
+	st.vision = 1;
 	st.provider = CLM_PROVIDER_ANTHROPIC;
 	srv = canned_start(loop);
 	(void)snprintf(reply, sizeof(reply),
@@ -909,6 +912,7 @@ test_file_upload(uv_loop_t *loop)
 
 	CHECK(write_test_png(img), "file upload: temp png");
 	st.loop = loop;
+	st.vision = 1;
 	st.provider = CLM_PROVIDER_ANTHROPIC;
 	st.file_uploads = 1;
 	srv = canned_start(loop);
@@ -977,6 +981,7 @@ test_file_upload_fails(uv_loop_t *loop)
 
 	CHECK(write_test_png(img), "upload fails: temp png");
 	st.loop = loop;
+	st.vision = 1;
 	st.provider = CLM_PROVIDER_ANTHROPIC;
 	st.file_uploads = 1;
 	srv = canned_start(loop);
@@ -1010,6 +1015,7 @@ test_file_upload_lost(uv_loop_t *loop)
 
 	CHECK(write_test_png(img), "upload lost: temp png");
 	st.loop = loop;
+	st.vision = 1;
 	st.provider = CLM_PROVIDER_ANTHROPIC;
 	st.file_uploads = 1;
 	srv = canned_start(loop);
@@ -1068,37 +1074,42 @@ test_file_upload_cancel(uv_loop_t *loop)
 	unlink(img);
 }
 
-/* (b1v) A model configured without image input: read_image is not
- * offered, and a call to it anyway returns a note instead of the image. */
+/* (b1v) A model not known to take images, configured so or unknown:
+ * read_image is not offered, and a call to it anyway returns a note
+ * instead of the image. */
 static void
 test_read_image_no_vision(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
-	char args[128];
-	struct tstate st = {0};
-	struct canned_server *srv;
-	const char *req;
+	static const int visions[] = {-1, 0};
 
-	CHECK(write_test_png(img), "no vision: temp png");
-	st.loop = loop;
-	st.vision = -1;
-	srv = canned_start(loop);
-	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", img);
-	canned_tool_call(srv, "read_image", args);
-	canned_reply(srv, final_reply);
-	st.agent = make_agent(&st, canned_port(srv));
-	CHECK(clm_agent_submit(st.agent, "look") == 0, "submit");
-	run_until_done(&st);
+	for (size_t i = 0; i < 2; i++) {
+		char img[] = "/tmp/clm-test-image-XXXXXX";
+		char args[128];
+		struct tstate st = {0};
+		struct canned_server *srv;
+		const char *req;
 
-	req = canned_last_request(srv);
-	CHECK(req != NULL &&
-	        strstr(req, "\"name\":\"read_image\",\"desc") == NULL,
-	    "no vision: read_image is not in the tool list");
-	CHECK(req != NULL && strstr(req, "image omitted") != NULL &&
-	        strstr(req, "image_url") == NULL,
-	    "no vision: a call anyway returns a note, no image");
-	teardown(&st, srv);
-	unlink(img);
+		CHECK(write_test_png(img), "no vision: temp png");
+		st.loop = loop;
+		st.vision = visions[i];
+		srv = canned_start(loop);
+		(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", img);
+		canned_tool_call(srv, "read_image", args);
+		canned_reply(srv, final_reply);
+		st.agent = make_agent(&st, canned_port(srv));
+		CHECK(clm_agent_submit(st.agent, "look") == 0, "submit");
+		run_until_done(&st);
+
+		req = canned_last_request(srv);
+		CHECK(req != NULL &&
+		        strstr(req, "\"name\":\"read_image\",\"desc") == NULL,
+		    "no vision: read_image is not in the tool list");
+		CHECK(req != NULL && strstr(req, "image omitted") != NULL &&
+		        strstr(req, "image_url") == NULL,
+		    "no vision: a call anyway returns a note, no image");
+		teardown(&st, srv);
+		unlink(img);
+	}
 }
 
 /*
@@ -3893,6 +3904,24 @@ test_parse_vision(void)
 	    "input_modalities: text model takes neither");
 	CHECK(clm_parse_models_audio_for(orouter, "missing") == 0,
 	    "input_modalities: unlisted model is unknown");
+
+	static const char flat[] =
+	    "{\"data\":[{\"id\":\"mercury-3\","
+	    "\"input_modalities\":[\"text\"]},"
+	    "{\"id\":\"see\",\"input_modalities\":[\"text\",\"image\"]}]}";
+
+	CHECK(clm_parse_models_vision_for(flat, "mercury-3") == -1,
+	    "input_modalities: on the entry, a text model takes no images");
+	CHECK(clm_parse_models_vision_for(flat, "see") == 1,
+	    "input_modalities: on the entry, an image model takes images");
+	CHECK(clm_parse_model_vision(
+	          "{\"id\":\"claude\",\"capabilities\":"
+	          "{\"image_input\":{\"supported\":true}}}") == 1,
+	    "vision: anthropic image_input supported");
+	CHECK(clm_parse_model_vision(
+	          "{\"id\":\"c\",\"capabilities\":"
+	          "{\"image_input\":{\"supported\":false}}}") == -1,
+	    "vision: anthropic image_input unsupported");
 	CHECK(clm_parse_props_audio("{\"modalities\":{\"audio\":true}}") == 1,
 	    "audio: llama.cpp props true");
 	CHECK(clm_parse_model_audio("{\"id\":\"g\",\"capabilities\":"

@@ -238,24 +238,30 @@ Unset,
 .Xr clm 1
 asks the server: llama.cpp reports it in
 .Pa /props ,
-and some servers list a
+and in
+.Pa /v1/models
+some servers list a
 .Qq multimodal
 or
 .Qq vision
-capability, or
+capability,
 .Qq image
 in
+.Va input_modalities
+or
 .Va architecture.input_modalities ,
-in
-.Pa /v1/models .
+or set
+.Va capabilities.image_input.supported .
 The first turn after startup or a model switch waits up to three
 seconds for these answers, and the tool list is then fixed for that
 model.
-When it is known to be false, the
+Unless it is known to be true, the
 .Va read_image
-tool is not offered to the model.
-When nothing says either way, images are sent, and an error from the
-server on such a turn names this key.
+tool is not offered to the model, and images that other tools return
+are replaced by a note.
+Servers that report nothing, such as OpenAI and Google, need
+.Va vision = true
+for their image models.
 .It Va audio
 Whether the model takes audio:
 .Dv true

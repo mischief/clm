@@ -394,7 +394,7 @@ clm_tools_build_schema(const struct clm_agent *agent)
 	{
 		if (t->removed || (t->flags & CLM_TOOL_HIDDEN))
 			continue;
-		if ((t->flags & CLM_TOOL_VISION) && vision < 0)
+		if ((t->flags & CLM_TOOL_VISION) && vision <= 0)
 			continue;
 		if ((t->flags & CLM_TOOL_AUDIO) && audio <= 0)
 			continue;
@@ -1134,14 +1134,15 @@ clm_tool_complete_image(struct clm_tool_invocation *inv, const char *text,
 		finalize_timeout(inv);
 		return;
 	}
-	/* Never hand an image to a model known not to take one. The note
-	 * keeps it from describing an image it never got. A detached batch
-	 * has no agent left; inv_finalize only retires it. */
-	if (!inv->batch->detached && inv->batch->agent->vision < 0) {
+	/* Hand an image only to a model known to take one. The note keeps
+	 * it from describing an image it never got. A detached batch has no
+	 * agent left; inv_finalize only retires it. */
+	if (!inv->batch->detached && inv->batch->agent->vision <= 0) {
 		autofree char *note = NULL;
 
 		if (asprintf(&note,
-		        "%s\n[image omitted: the model does not take images]",
+		        "%s\n[image omitted: the model is not known to take "
+		        "images]",
 		        text) < 0)
 			note = NULL;
 		inv_finalize(inv, (const uint8_t *)(note != NULL ? note : text),
