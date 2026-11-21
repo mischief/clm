@@ -131,6 +131,9 @@ clm -m groq/llama-3.3-70b-versatile
 # Headless oneshot -- same spec form
 clm -m anthropic/claude-sonnet-5 -o "what time is it?"
 
+# A long prompt from stdin
+{ echo "review this diff:"; git diff; } | clm -m anthropic/claude-sonnet-5 -o -
+
 # No config.lua at all -- point straight at an endpoint (e.g. a local
 # llama.cpp server). No wire dialect to resolve without a config, so
 # this always speaks OpenAI-compatible (/chat/completions).
@@ -150,11 +153,11 @@ CLI reference. Options:
 
 | Flag | Description |
 |------|-------------|
-| `-m, --model PROVIDER/MODEL-ID` | A `config.lua` `providers[PROVIDER].models[MODEL-ID]` entry, or a literal model id (no `/`) on whatever connection is otherwise active |
+| `-m, --model PROVIDER/MODEL-ID` | A `config.lua` `providers[PROVIDER].models[MODEL-ID]` entry, or a literal model id (no `/`) sent to `-u`; with a `config.lua`, an unknown provider or a bare id without `-u` is an error |
 | `--provider NAME` | Override which `config.lua` `providers[]` entry supplies the connection, without changing the requested model |
 | `-u, --url BASE` | Base API endpoint (default `http://127.0.0.1:8081/v1`); the request path appended depends on the wire dialect (`/messages` for Anthropic, `/chat/completions` otherwise) |
 | `-a, --agent NAME` | Load an agent profile from `~/.config/clm/agents/<name>.lua` |
-| `-o, --oneshot PROMPT` | Run one prompt headless and exit |
+| `-o, --oneshot PROMPT` | Run one prompt headless and exit; `-` reads the prompt from stdin. Only the answer goes to stdout; reasoning, tool calls and token counts go to stderr |
 | `-f, --forever PROMPT` | TUI mode: submit `PROMPT`, then auto-resubmit it whenever a turn completes with nothing queued |
 | `-p, --plugins DIR` | Plugin directory (default `$XDG_CONFIG_HOME/clm/plugins`) |
 | `-H, --headless` | Force the plain stdio REPL |

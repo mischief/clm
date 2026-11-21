@@ -12,6 +12,7 @@ CLM\_AGENT(3) - Library Functions Manual
 **clm\_agent\_set\_provider**,
 **clm\_agent\_set\_effort**,
 **clm\_agent\_get\_effort**,
+**clm\_agent\_set\_compact\_effort**,
 **clm\_agent\_set\_spool**,
 **clm\_agent\_set\_cache\_system**,
 **clm\_agent\_get\_history**,
@@ -71,6 +72,9 @@ CLM\_AGENT(3) - Library Functions Manual
 
 *const char \*&zwnj;*  
 **clm\_agent\_get\_effort**(*const struct clm\_agent \*agent*);
+
+*int*  
+**clm\_agent\_set\_compact\_effort**(*struct clm\_agent \*agent*, *const char \*effort*);
 
 *void*  
 **clm\_agent\_set\_spool**(*struct clm\_agent \*agent*, *clm\_spool\_fn fn*, *void \*user*);
@@ -429,6 +433,22 @@ and the server, not clm, rejects a level its model does not accept.
 returns the effort in force, or
 `NULL`,
 borrowed from the agent.
+
+**clm\_agent\_set\_compact\_effort**()
+sets the effort of compaction requests only.
+With
+`NULL`,
+the default, a compaction request sends
+"none"
+when the agent has an effort set, because reasoning adds nothing to a
+summary.
+On Anthropic it keeps the agent effort: Anthropic has no
+"none",
+and a change of thinking settings drops its cached messages.
+"session"
+always keeps the agent effort.
+When the server refuses the compaction effort with a 400 that names the
+reasoning field, clm sends the request once more with the agent effort.
 
 A tool result larger than its cap, 16 KiB by default or the
 *output\_cap*

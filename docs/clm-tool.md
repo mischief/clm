@@ -25,7 +25,10 @@ appears in the
 list of
 [clm-config(5)](clm-config.md)
 or is given with
-**-P**.
+**-P**,
+or when
+**/plugin load**
+loads it in the terminal UI.
 The seeded copies of the builtin plugins are the ones that run.
 [clm(1)](clm.md)'s
 setup step copies them once and never touches them again, so a later
@@ -398,111 +401,154 @@ on an agent event.
 See
 *Hooks*.
 
+**clm.command\_register**(*name*, *spec*)
+
+Add the slash command
+/*name*
+to the terminal UI.
+*name*
+is 1 to 32 lowercase letters, digits,
+'`\_`'
+or
+'`-`',
+and starts with a letter.
+*spec*
+holds
+*run*,
+a function that gets the text after the command and may return a
+string to print, and optionally
+*args*,
+a synopsis such as
+"[name]",
+*help*,
+one line for the help popup, and
+*timeout_ms*,
+the wall time a run may take, 120000 by default.
+*run*
+runs in its own coroutine, as a tool does, so it may call
+**http.get**(),
+**http.post**()
+and
+**clm.exec**().
+Time spent waiting on them does not count against the Lua time limit.
+The terminal UI shows the command in the status bar while it runs, and
+Escape drops its result.
+An error in
+*run*
+prints as the command's result.
+A built-in command, or a command of a plugin that loaded earlier, wins
+over a command of the same name.
+Registering a name again replaces it.
+
+**clm.command_remove**(*name*)
+
+	Remove a slash command this plugin added.
+
 ## Hooks
 
-	clm.on("pre_tool", function(call)
-	    if call.name == "shell_exec" and call.args.command:find("rm ") then
-	        return { deny = "no rm" }
-	    end
-	end)
-	clm.on("turn_end", function(t) clm.notify("done: " .. (t.text or "")) end)
+clm.on("pre_tool", function(call)
+    if call.name == "shell_exec" and call.args.command:find("rm ") then
+        return { deny = "no rm" }
+    end
+end)
+clm.on("turn_end", function(t) clm.notify("done: " .. (t.text or "")) end)
 
 Hooks run in the order the plugins added them.
 The events are:
 
-*pre\_tool*
+*pre_tool*
 
-Called for each tool call, before the permission prompt.
-*call*
-has
-*name*
-and
-*args*,
-the decoded arguments.
-The hook runs in its own coroutine, so it can use
-*HTTP requests*,
-**clm.sleep**()
-and
-**clm.exec**().
-It returns one of:
+	Called for each tool call, before the permission prompt.
+	*call*
+	has
+	*name*
+	and
+	*args*,
+	the decoded arguments.
+	The hook runs in its own coroutine, so it can use
+	*HTTP requests*,
+	**clm.sleep**()
+	and
+	**clm.exec**().
+	It returns one of:
 
-`nil`
+	`nil`
 
-Let the call go on.
+		Let the call go on.
 
-{allow = why}
+	{allow = why}
 
-Let the call go on, and show
-*why*
-to the user.
+		Let the call go on, and show
+		*why*
+		to the user.
 
-{deny = why}
+	{deny = why}
 
-Fail the call.
-The model sees
-*why*.
+		Fail the call.
+		The model sees
+		*why*.
 
-{ask = why}
+	{ask = why}
 
-Show the permission prompt, also for a
-*no\_prompt*
-tool and after an
-"always"
-answer.
-The terminal UI shows the prompt, also with
-**--allow-all-tools**.
-The headless modes
-(**-o**, **-D**, **-H**)
-have no person to answer, so they deny the call.
+		Show the permission prompt, also for a
+		*no_prompt*
+		tool and after an
+		"always"
+		answer.
+		The terminal UI shows the prompt, also with
+		**--allow-all-tools**.
+		The headless modes
+		(**-o**, **-D**, **-H**)
+		have no person to answer, so they deny the call.
 
-{args = t}
+	{args = t}
 
-Run the call with the arguments
-*t*,
-a table or a JSON string.
-The history keeps the arguments the model sent.
+		Run the call with the arguments
+		*t*,
+		a table or a JSON string.
+		The history keeps the arguments the model sent.
 
-*args*
-can go with
-*deny*
-or
-*ask*.
-An error in the hook lets the call go on.
-To stop calls when the hook fails, catch the error with
-**pcall**()
-and return
-*deny*.
-When the plugin unloads while its hook runs, the call is denied.
+	*args*
+	can go with
+	*deny*
+	or
+	*ask*.
+	An error in the hook lets the call go on.
+	To stop calls when the hook fails, catch the error with
+	**pcall**()
+	and return
+	*deny*.
+	When the plugin unloads while its hook runs, the call is denied.
 
-*turn\_start*
+*turn_start*
 
-Called when a prompt is submitted, with
-*prompt*.
+	Called when a prompt is submitted, with
+	*prompt*.
 
-*turn\_end*
+*turn_end*
 
-Called when a turn is over, before the frontend hears of it, with
-*status*
-(0, or a negative errno) and
-*text*,
-the final reply of the model, or
-`nil`.
+	Called when a turn is over, before the frontend hears of it, with
+	*status*
+	(0, or a negative errno) and
+	*text*,
+	the final reply of the model, or
+	`nil`.
 
 The turn hooks are callbacks with a 2 s deadline, and cannot yield.
 
 The source tree has examples.
 *plugins/opt/cron.lua*
 sends scheduled prompts from the config and from the model's
-*cron\_add*
+*cron_add*
 tool.
-*plugins/opt/jev\_guard.lua*
+*plugins/opt/jev_guard.lua*
 asks a Jev System One server to rate each tool call as run,
 ask or deny, with the last request of the user as context.
 
 ## The json module
 
-	local text = json.encode(value)
-	local value, err = json.decode(text)
+local text = json.encode(value)
+local value, err = json.decode(text)
 
 A global
 *json*
@@ -538,20 +584,20 @@ as an empty table, not
 
 # EXAMPLES
 
-	-- ~/.config/clm/plugins/hello.lua
-	clm.tool_register("hello", {
-	    description = "Say hello to someone",
-	    params_schema = {
-	        type = "object",
-	        properties = {
-	            name = { type = "string", description = "who to greet" },
-	        },
-	        required = { "name" },
-	    },
-	    invoke = function(args, ctx)
-	        ctx:complete("Hello, " .. args.name .. "!")
-	    end,
-	})
+-- ~/.config/clm/plugins/hello.lua
+clm.tool_register("hello", {
+    description = "Say hello to someone",
+    params_schema = {
+        type = "object",
+        properties = {
+            name = { type = "string", description = "who to greet" },
+        },
+        required = { "name" },
+    },
+    invoke = function(args, ctx)
+        ctx:complete("Hello, " .. args.name .. "!")
+    end,
+})
 
 # SEE ALSO
 

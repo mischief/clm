@@ -9,6 +9,20 @@ CLM(1) - General Commands Manual
 **clm**
 **setup**  
 **clm**
+**peer&nbsp;list**
+\[**--json**]  
+**clm**
+**peer&nbsp;send**
+\[**--from**&nbsp;*id*&nbsp;|&nbsp;**--wait**&nbsp;*secs*]
+*target*
+\[*text&nbsp;...*&nbsp;|&nbsp;**-**]  
+**clm**
+**peer&nbsp;listen**
+**--name**&nbsp;*id*
+\[**--timeout**&nbsp;*secs*]
+\[**--count**&nbsp;*n*]
+\[**--json**]  
+**clm**
 \[**-H**&nbsp;|&nbsp;**--headless**]
 \[**-D**&nbsp;*prompt*&nbsp;|&nbsp;**--daemon**&nbsp;*prompt*]
 \[**-S**&nbsp;|&nbsp;**--no-stream**]
@@ -17,6 +31,7 @@ CLM(1) - General Commands Manual
 \[**-f**&nbsp;*prompt*&nbsp;|&nbsp;**--forever**&nbsp;*prompt*]
 \[**-m**&nbsp;*provider/model-id*&nbsp;|&nbsp;**--model**&nbsp;*provider/model-id*]
 \[**--provider**&nbsp;*name*]
+\[**--effort**&nbsp;*level*]
 \[**-o**&nbsp;*prompt*&nbsp;|&nbsp;**--oneshot**&nbsp;*prompt*]
 \[**-p**&nbsp;*dir*&nbsp;|&nbsp;**--plugins**&nbsp;*dir*]
 \[**-P**&nbsp;*name*&nbsp;|&nbsp;**--plugin**&nbsp;*name*]
@@ -41,6 +56,20 @@ Otherwise it falls back to a plain line-oriented REPL on standard
 input/output, which is also what
 **--oneshot**
 uses.
+
+In the terminal UI,
+**^G**
+or
+**/help**
+opens a popup that lists the keys and the slash commands.
+Arrows and PgUp/PgDn scroll it,
+**^G**
+or Escape closes it, and any other key closes it and goes to the input
+line.
+When the terminal is too narrow for the whole status bar, the bar drops
+its least useful parts first: the help hint, the connection state, the
+provider and agent names, then the session id.
+The live state and the context gauge stay longest.
 
 **clm** **setup**
 writes a starter
@@ -138,9 +167,19 @@ A bare
 with no
 "/"
 is instead used directly as a literal model id to request from
-**--url**
-(or whatever connection is otherwise active), with no provider lookup
-and no per-model overrides applied.
+**--url**,
+with no provider lookup and no per-model overrides applied.
+When
+*config.lua*
+is loaded, a bare
+*model-id*
+without
+**--url**,
+or a
+*provider*
+with no
+*url*,
+is an error.
 Overrides whatever the active agent profile or
 *config.lua*'s
 top-level
@@ -159,211 +198,246 @@ backs the selected model, independent of
 **-m**.
 Useful for failing over to a backup endpoint for the current model.
 
+**--effort** *level*
+
+Reasoning effort to ask of the model, such as
+**none**, **low**, **medium**, **high**, **xhigh**,
+or
+**max**.
+The level goes to the provider as is, so the server, not clm, rejects a
+level its model does not accept.
+Overrides the
+*effort*
+setting in
+*config.lua*
+([clm-config(5)](clm-config.md)).
+In the interactive UI it acts as an
+**/effort**
+override.
+
 **-o** *prompt*, **--oneshot** *prompt*
 
-Run a single prompt headlessly and exit, printing only the assistant's
-reply (plus any tool-call/error lines) to standard output.
+Run a single prompt headlessly and exit.
+A
+*prompt*
+of
+'`-`'
+reads the whole prompt from standard input.
+Only the assistant's reply goes to standard output.
+Reasoning, tool calls, token counts and errors go to standard error.
 The process exits 0 if the turn completed successfully, or 1 otherwise.
 
 **-p** *dir*, **--plugins** *dir*
 
-Load Lua plugins from
-*dir*
-instead of the default
-`XDG_CONFIG_HOME`*/clm/plugins*.
+	Load Lua plugins from
+	*dir*
+	instead of the default
+	`XDG\_CONFIG\_HOME`*/clm/plugins*.
 
 **-P** *name*, **--plugin** *name*
 
-Also load the opt-in plugin
-*opt/*&zwnj;*name*&zwnj;*.lua*
-from the plugin directory.
-Can be given more than once.
-See
-[clm-tool(5)](clm-tool.md).
+	Also load the opt-in plugin
+	*opt/**name**.lua*
+	from the plugin directory.
+	Can be given more than once.
+	In the terminal UI,
+	**/plugin load** *name*
+	loads one later, and
+	**/plugin list**
+	shows the loaded plugins.
+	Once the session has history, it asks first: the new tools reset the
+	prompt cache once.
+	See
+	[clm-tool(5)](clm-tool.md).
 
-**-r** \[*id*, **--resume** \[*id*]]
+**-r** [*id*, **--resume** [*id*]]
 
-Resume the saved session
-*id*
-in the interactive UI, replaying its transcript and continuing the
-conversation in the same session log.
-*id*
-may be any unambiguous part of a session id, such as the eight-character
-short id shown in the status bar and by the
-**/session**
-command.
-With no
-*id*,
-present a numbered list of saved sessions to pick from.
-Sessions are logged automatically to
-`XDG_STATE_HOME`*/clm*
-(default
-*~/.local/state/clm*)
-,
-one
-*.jsonl*
-file per session, appended to as the conversation goes; on exit the
-session id is printed for later resumption, and a session in which
-nothing was said is deleted.
-A compaction rewrites the file to match the shortened history, so a
-resumed session starts compacted rather than replaying what was folded
-away; the pre-compaction contents stay beside it as
-*.bak*
-until the next compaction.
-Logs untouched for longer than
-*session\_keep\_days*
-(default 90)
-are deleted when a new session starts, see
-[clm-config(5)](clm-config.md).
+	Resume the saved session
+	*id*
+	in the interactive UI, replaying its transcript and continuing the
+	conversation in the same session log.
+	*id*
+	may be any unambiguous part of a session id, such as the eight-character
+	short id shown in the status bar and by the
+	**/session**
+	command.
+	With no
+	*id*,
+	present a numbered list of saved sessions to pick from.
+	The session keeps the agent profile it ran under, unless
+	**-a**
+	names another.
+	The system prompt is built again from that profile and the current
+	configuration.
+	Sessions are logged automatically to
+	`XDG\_STATE\_HOME`*/clm*
+	(default
+	*~/.local/state/clm*)
+	,
+	one
+	*.jsonl*
+	file per session, appended to as the conversation goes; on exit the
+	session id is printed for later resumption, and a session in which
+	nothing was said is deleted.
+	A compaction rewrites the file to match the shortened history, so a
+	resumed session starts compacted rather than replaying what was folded
+	away; the pre-compaction contents stay beside it as
+	*.bak*
+	until the next compaction.
+	Logs untouched for longer than
+	*session_keep_days*
+	(default 90)
+	are deleted when a new session starts, see
+	[clm-config(5)](clm-config.md).
 
-Each session also gets a private scratch directory under
-`XDG_CACHE_HOME`*/clm/scratch*
-(default
-*~/.cache/clm/scratch*)
-,
-named after the session and exported to tools as
-`CLM_SCRATCH`.
-The system prompt points the model at it, so working files land there
-instead of in the user's tree.
-The cache dir rather than
-*/tmp*
-because /tmp is a memory filesystem on many machines.
-Directories whose session log is gone are removed when a new session
-starts, subject to the same retention window.
-The
-**/clear**
-command starts a fresh session file, leaving the old one resumable.
-Incompatible with
-**--oneshot**
-and
-**--headless**;
-see
-**--daemon**
-for its use there.
+	Each session also gets a private scratch directory under
+	`XDG\_CACHE\_HOME`*/clm/scratch*
+	(default
+	*~/.cache/clm/scratch*)
+	,
+	named after the session and exported to tools as
+	`CLM\_SCRATCH`.
+	The system prompt points the model at it, so working files land there
+	instead of in the user's tree.
+	The cache dir rather than
+	*/tmp*
+	because /tmp is a memory filesystem on many machines.
+	Directories whose session log is gone are removed when a new session
+	starts, subject to the same retention window.
+	The
+	**/clear**
+	command starts a fresh session file, leaving the old one resumable.
+	Incompatible with
+	**--oneshot**
+	and
+	**--headless**;
+	see
+	**--daemon**
+	for its use there.
 
 **--allow-all-tools**
 
-Run every tool call without asking.
-The permission gate exists because a model can be talked into running
-something you would not have approved, so this is for an agent nobody is
-watching, in a directory whose contents you can afford to lose.
-The status bar carries
-**\[allow-all]**
-for as long as the session runs this way.
-**--oneshot**,
-**--headless**
-and
-**--daemon**
-runs already allow every call, with or without this flag.
+	Run every tool call without asking.
+	The permission gate exists because a model can be talked into running
+	something you would not have approved, so this is for an agent nobody is
+	watching, in a directory whose contents you can afford to lose.
+	The status bar carries
+	**[allow-all]**
+	for as long as the session runs this way.
+	**--oneshot**,
+	**--headless**
+	and
+	**--daemon**
+	runs already allow every call, with or without this flag.
 
 **--auto**
 
-Run tool calls without asking, but let a plugin with a
-*pre\_tool*
-hook, such as
-*jev\_guard*,
-block a call or ask about it
-(see [clm-tool(5)](clm-tool.md)).
-**clm**
-refuses auto mode when no such hook is loaded.
-The status bar shows
-**\[auto]**.
-In the terminal UI,
-**/auto**
-turns the mode on and off.
-The config key
-*permissions* = "auto"
-does the same as this flag
-(see [clm-config(5)](clm-config.md)).
+	Run tool calls without asking, but let a plugin with a
+	*pre_tool*
+	hook, such as
+	*jev_guard*,
+	block a call or ask about it
+	(see [clm-tool(5)](clm-tool.md)).
+	**clm**
+	refuses auto mode when no such hook is loaded.
+	The status bar shows
+	**[auto]**.
+	In the terminal UI,
+	**/auto**
+	turns the mode on and off.
+	The config key
+	*permissions* = "auto"
+	does the same as this flag
+	(see [clm-config(5)](clm-config.md)).
 
 **-S**, **--no-stream**
 
-Request non-streamed responses instead of the default
-server-sent-events streaming.
+	Request non-streamed responses instead of the default
+	server-sent-events streaming.
 
 **-u** *base*, **--url** *base*
 
-Base API endpoint.
-*/chat/completions*
-is appended automatically; do not include it in
-*base*.
-Defaults to
-*http://127.0.0.1:8081/v1*.
+	Base API endpoint.
+	*/chat/completions*
+	is appended automatically; do not include it in
+	*base*.
+	Defaults to
+	*http://127.0.0.1:8081/v1*.
 
 **-V**, **--version**
 
-Print the version number and exit.
+	Print the version number and exit.
 
 **-h**, **--help**
 
-Print usage and exit.
+	Print usage and exit.
 
 # ENVIRONMENT
 
 `CLM_API_KEY`
 
-Bearer token sent as
-`Authorization: Bearer` *key*
-on every request to the configured endpoint.
-Takes precedence over any
-*api\_key*
-set in
-*config.lua*
-or an agent profile.
-Servers that need no authentication (most local llama.cpp/Ollama
-setups) can leave this unset.
+	Bearer token sent as
+	`Authorization: Bearer` *key*
+	on every request to the configured endpoint.
+	Takes precedence over any
+	*api_key*
+	set in
+	*config.lua*
+	or an agent profile.
+	Servers that need no authentication (most local llama.cpp/Ollama
+	setups) can leave this unset.
 
 `XDG_CONFIG_HOME`
 
-Base directory for
-*clm/config.lua*,
-*clm/secrets.lua*,
-*clm/plugins/*,
-and
-*clm/agents/*.
-Defaults to
-*~/.config*
-if unset.
+	Base directory for
+	*clm/config.lua*,
+	*clm/secrets.lua*,
+	*clm/plugins/*,
+	and
+	*clm/agents/*.
+	Defaults to
+	*~/.config*
+	if unset.
 
 `CLM_DEBUG_LOG`
 
-Path to a file that internal debug logging is appended to.
-Unset (the default) disables logging entirely, nothing is written,
-and the check is cheap enough to leave alone in production.
+	Path to a file that internal debug logging is appended to.
+	Unset (the default) disables logging entirely, nothing is written,
+	and the check is cheap enough to leave alone in production.
 
 # FILES
 
 *~/.config/clm/config.lua*
 
-Provider, model, agent, and per-tool plugin configuration; see
-[clm-config(5)](clm-config.md).
+	Provider, model, agent, and per-tool plugin configuration; see
+	[clm-config(5)](clm-config.md).
 
 *~/.config/clm/secrets.lua*
 
-API keys and other secrets, kept separate from
-*config.lua*
-so the latter can be shared or checked into dotfiles.
-Mode 0600;
-**clm**
-warns (via
-`CLM_DEBUG_LOG`)
-if it is readable by group or other.
+	API keys and other secrets, kept separate from
+	*config.lua*
+	so the latter can be shared or checked into dotfiles.
+	Mode 0600;
+	**clm**
+	warns (via
+	`CLM\_DEBUG\_LOG`)
+	if it is readable by group or other.
 
-*~/.config/clm/agents/\*.lua*
+*~/.config/clm/agents/*.lua*
 
-Per-agent profiles, each overriding or extending
-*config.lua*'s
-settings; see
-[clm-config(5)](clm-config.md).
+	Per-agent profiles, each overriding or extending
+	*config.lua*'s
+	settings; see
+	[clm-config(5)](clm-config.md).
 
-*~/.config/clm/plugins/\*.lua*
+*~/.config/clm/plugins/*.lua*
 
-Lua plugins, each registering one or more tools; see
-[clm-tool(5)](clm-tool.md).
+	Lua plugins, each registering one or more tools; see
+	[clm-tool(5)](clm-tool.md).
 
 # EXIT STATUS
 
-The **clm** utility exits&#160;0 on success, and&#160;&gt;0 if an error occurs.
+The **clm** utility exits0 on success, and>0 if an error occurs.
 Under
 **--oneshot**,
 the exit status instead reflects whether that single turn completed
@@ -380,12 +454,12 @@ uses.
 Whether a request is admitted depends on the tokens it carries, not on
 the size of the reply it is allowed to generate, so trimming what the
 conversation carries -- see
-*autocompact\_tokens*
+*autocompact_tokens*
 and
-*volatile\_tools*
+*volatile_tools*
 in
 [clm-config(5)](clm-config.md)
-\-- is what buys throughput.
+-- is what buys throughput.
 
 # CONVERSATION STATE
 
@@ -406,15 +480,15 @@ and the next request carries everything again.
 Each interactive session binds a unix socket named after its session id
 under
 `XDG_RUNTIME_DIR`*/clm*
-(or */tmp/clm-&lt;uid&gt;* where that is unset),
+(or */tmp/clm-<uid>* where that is unset),
 alongside a
 *.json*
 file describing the session.
 Other clm instances running as the same user find it by reading that
 directory: the
-**agents\_list**
+**agents_list**
 tool reports who is running, and
-**agent\_send**
+**agent_send**
 delivers a line of text to one of them.
 
 A headless or
@@ -422,6 +496,12 @@ A headless or
 run gets the same two tools but binds no socket of its own: it can find
 and message the agents that are running, and exits too quickly to be
 worth answering.
+Its messages come from
+"cli",
+which cannot receive replies.
+
+A session that is already open in another process keeps its socket;
+the second process runs without one.
 
 A delivered message reaches the receiving agent at its next model call,
 the same way typed input does, and appears in its transcript marked as
@@ -431,8 +511,104 @@ next step, not after the whole turn.
 It carries text only: a peer cannot make another agent run anything, and
 the receiving model decides whether to answer.
 The recipient answers every message, so
-**agent\_send**
+**agent_send**
 reports a refusal instead of reporting a delivery that did not happen.
+A recipient that is busy and does not answer within a second still gets
+the message when it is free;
+**agent_send**
+says so, and the sender should not send it again.
+A message is limited to 8192 bytes of text.
+
+**clm** **peer list**
+lists the running sessions: short id, name, model, minutes running and
+working directory.
+With
+**--json**
+it prints the raw listing.
+It removes the sockets of sessions that died.
+
+**clm** **peer send** [**--from** *id* | **--wait** *secs*] *target* [*text ...* | **-**]
+delivers one message from the shell.
+*target*
+is any part of a session id, or a whole session id or name, and must
+match one session.
+A whole id or name wins over a part of an id.
+Without
+*text*,
+or with
+**-**,
+the message is read from standard input.
+The recipient sees it as coming from
+"cli",
+which cannot receive replies.
+With
+**--from** *id*,
+the message is signed as
+*id*,
+so a reply reaches a
+**clm** **peer listen**
+that runs with that name.
+Something must already listen on
+*id*.
+With
+**--wait** *secs*,
+**clm**
+listens on a temporary id, asks the recipient for one reply, and prints
+the reply.
+Only a reply from the recipient is taken.
+A
+*secs*
+of 0 waits forever.
+The exit status is 0 when the recipient took the message or is busy and
+will read it later, or with
+**--wait**
+when the reply came;
+1 when no session matches, several do, or the recipient refused;
+2 on a usage error;
+and 3 when
+**--wait**
+got no reply in time.
+
+**clm** **peer listen** **--name** *id*
+receives the messages that agents send to
+*id*
+and prints each one: a line with the sender's id and name, the text,
+and a blank line.
+With
+**--json**
+it prints one JSON object per message, with the keys
+"from",
+"from_name",
+"text"
+and
+"reply",
+which is true when the sender waits for a reply.
+The name takes letters, digits,
+''.,
+'_'
+and
+'-',
+and no running session or listener may already use it.
+It stops after
+**--count** *n*
+messages, after
+**--timeout** *secs*,
+or on
+`SIGINT`
+or
+`SIGTERM`;
+0 means no limit for either.
+The exit status is 0, 1 on an error or a name in use, 2 on a usage
+error, and 3 when fewer than
+*n*
+messages came before the timeout.
+Listeners appear in
+**clm** **peer list**
+and in
+**agents_list**.
+
+**clm** **peer** **-h**
+prints a summary of these commands.
 
 # SEE ALSO
 

@@ -220,6 +220,13 @@ Also load the opt-in plugin
 .Pa opt/ Ns Ar name Ns Pa .lua
 from the plugin directory.
 Can be given more than once.
+In the terminal UI,
+.Ic /plugin load Ar name
+loads one later, and
+.Ic /plugin list
+shows the loaded plugins.
+Once the session has history, it asks first: the new tools reset the
+prompt cache once.
 See
 .Xr clm-tool 5 .
 .It Fl r Op Ar id , Fl -resume Op Ar id

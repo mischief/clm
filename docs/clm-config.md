@@ -194,7 +194,25 @@ A per-model entry overrides this provider-wide value, and the TUI's
 **/effort**
 command overrides both for one session.
 
-*context\_size*, *autocompact\_pct*, *autocompact\_tokens*, *vision*
+*compact\_effort*
+
+Reasoning effort of compaction requests only.
+Unset sends
+"none"
+when
+*effort*
+is set, except on Anthropic, which keeps
+*effort*.
+"session"
+always keeps
+*effort*.
+Set a value such as
+"minimal"
+for a backend that refuses
+"none".
+A per-model entry overrides this provider-wide value.
+
+*context\_size*, *autocompact\_pct*, *autocompact\_tokens*, *vision*, *audio*, *file\_uploads*
 
 Context tuning for every model on this connection; see the
 *models*
@@ -249,22 +267,89 @@ Unset,
 [clm(1)](clm.md)
 asks the server: llama.cpp reports it in
 */props*,
-and some servers list a
+and in
+*/v1/models*
+some servers list a
 "multimodal"
 or
 "vision"
-capability in
-*/v1/models*.
-When it is known to be false, the
+capability,
+"image"
+in
+*input\_modalities*
+or
+*architecture.input\_modalities*,
+or set
+*capabilities.image\_input.supported*.
+The first turn after startup or a model switch waits up to three
+seconds for these answers, and the tool list is then fixed for that
+model.
+Unless it is known to be true, the
 *read\_image*
-tool is not offered to the model.
-When nothing says either way, images are sent, and an error from the
-server on such a turn names this key.
+tool is not offered to the model, and images that other tools return
+are replaced by a note.
+Servers that report nothing, such as OpenAI and Google, need
+*vision = true*
+for their image models.
+
+*audio*
+
+Whether the model takes audio:
+`true`
+or
+`false`.
+Few models do, so audio goes only to a model known to take it: set
+`true`
+here, or the server says so.
+llama.cpp reports it in
+*/props*,
+and a server's
+*/v1/models*
+can list an
+"audio"
+capability or, as OpenRouter does,
+"audio"
+in the model's
+*architecture.input\_modalities*.
+Then the
+*read\_audio*
+tool is offered, and WAV, MP3, FLAC, Ogg and AIFF files up to 20 MiB
+go to the model as
+"input\_audio"
+parts in an OpenAI-compatible request.
+The Anthropic and Responses APIs take no audio; there the model gets a
+note in its place.
+
+*file\_uploads*
+
+Whether to upload each image once to the provider's
+*/v1/files*
+endpoint and send it by file id:
+`true`
+or
+`false`.
+This keeps the request small, and a long session full of screenshots
+stays under the server's request size limit.
+Only an
+"anthropic"
+provider can do this.
+Unset, it is on for
+*https://api.anthropic.com/*
+and off for other servers.
+Uploaded files expire after 30 days.
+An image whose upload fails is sent inline.
+The session log keeps each image itself, so a resumed session uploads
+its images again.
 
 *effort*
 
 Reasoning effort for this model, overriding the provider-wide
 *effort*.
+
+*compact\_effort*
+
+Compaction effort for this model, overriding the provider-wide
+*compact\_effort*.
 
 *session\_keep\_days*
 
