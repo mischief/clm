@@ -40,6 +40,12 @@ local function has(s, sub)
 	return s:find(sub, 1, true) ~= nil
 end
 
+-- sys.run with stderr in the captured output too.
+local function run_both(argv, env)
+	return sys.run({ "/bin/sh", "-c", 'exec "$0" "$@" 2>&1',
+	    table.unpack(argv) }, env)
+end
+
 local function at(s, sub)
 	return s:find(sub, 1, true)
 end
@@ -1509,7 +1515,7 @@ tests.peers = function(url)
 	t = driver.new(BIN, url, { rows = 30, cols = 100 })
 	t:wait_for("online", 8)
 	local tui_id = short_id(t)
-	local code, out = sys.run({ BIN, "-u", url, "-m", "mock-model", "-o",
+	local code, out = run_both({ BIN, "-u", url, "-m", "mock-model", "-o",
 	    "peersend to=" .. tostring(tui_id) .. " please" },
 	    { CLM_YOLO = "1" })
 	check(code == 0, "peers: the headless run completes")
@@ -1517,6 +1523,11 @@ tests.peers = function(url)
 	    "peers: a headless run can send to a running agent")
 	check(count_socks() == 1,
 	    "peers: the headless run does not announce itself")
+	code, out = sys.run({ BIN, "-u", url, "-m", "mock-model", "-o",
+	    "hello" }, {})
+	check(code == 0 and out:sub(-1) == "\n" and not has(out, " tok") and
+	    not has(out, "[tool:"),
+	    "peers: one-shot stdout holds only the answer, ended by a newline")
 	t:pump(2.0)
 	check(has(t:text(), "hello from the other agent"),
 	    "peers: the running agent receives it")
@@ -1540,7 +1551,7 @@ tests.peers = function(url)
 	    "peers: clm peer -h prints the usage")
 	code, out = sys.run({ BIN, "peer", "bogus" }, {})
 	check(code == 2, "peers: an unknown peer command exits 2")
-	code, out = sys.run({ BIN, "-u", url, "-m", "mock-model", "-o",
+	code, out = run_both({ BIN, "-u", url, "-m", "mock-model", "-o",
 	    "peersend to=cli please" }, { CLM_YOLO = "1" })
 	check(has(out, "cannot receive"),
 	    "peers: agent_send to cli says it cannot receive")

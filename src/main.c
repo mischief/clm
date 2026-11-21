@@ -122,27 +122,38 @@ usage(const char *prog)
 }
 
 /*
- * Escapes for the non-TUI output paths, resolved once in main(): colour, or
- * attributes only under NO_COLOR, or nothing when stdout is not a terminal.
+ * Escapes for the non-TUI output paths, one set each for stdout and stderr,
+ * resolved once in main(): color, or attributes only under NO_COLOR, or
+ * nothing when that descriptor is not a terminal.
  */
-static const char *esc_warn = "\033[33m";
-static const char *esc_err = "\033[31m";
-static const char *esc_dim = "\033[2m";
-static const char *esc_reset = "\033[0m";
+struct esc {
+	const char *warn, *err, *dim, *reset;
+};
+static struct esc escs[3];
+
+static const struct esc *
+esc_for(int fd)
+{
+	return &escs[fd == STDERR_FILENO ? STDERR_FILENO : STDOUT_FILENO];
+}
 
 static void
 init_escapes(void)
 {
 	const char *term = getenv("TERM");
+	bool nocolor = getenv("NO_COLOR") != NULL;
 
-	if (!isatty(STDOUT_FILENO) || term == NULL ||
-	    strcmp(term, "dumb") == 0) {
-		esc_warn = esc_err = esc_dim = esc_reset = "";
-		return;
-	}
-	if (getenv("NO_COLOR") != NULL) {
-		esc_warn = "\033[1m";
-		esc_err = "\033[1;7m";
+	for (int fd = STDOUT_FILENO; fd <= STDERR_FILENO; fd++) {
+		struct esc *e = &escs[fd];
+
+		if (!isatty(fd) || term == NULL || strcmp(term, "dumb") == 0) {
+			e->warn = e->err = e->dim = e->reset = "";
+			continue;
+		}
+		e->warn = nocolor ? "\033[1m" : "\033[33m";
+		e->err = nocolor ? "\033[1;7m" : "\033[31m";
+		e->dim = "\033[2m";
+		e->reset = "\033[0m";
 	}
 }
 
@@ -160,6 +171,8 @@ struct cli_state {
 	int daemon;
 	int batch;
 	int mid_reply;  /* "assistant> " already printed for this reply */
+	int reasoning;  /* reasoning text came last */
+	int midline[3]; /* stdout or stderr has an unended line */
 	int stopping;   /* a stop signal arrived; the cancel is not an error */
 	int compacting; /* daemon: a turn-end autocompact is running */
 	int turn_done;
@@ -174,88 +187,171 @@ cb_mcp_status(const char *msg, bool error, void *user)
 	clm_dprintf(STDERR_FILENO, "%s\n", msg);
 }
 
+/*
+ * Where reasoning, stats and the tool trace go. In one-shot mode that is
+ * stderr, so stdout holds only the answer.
+ */
+static int
+trace_fd(const struct cli_state *state)
+{
+	return state->oneshot ? STDERR_FILENO : STDOUT_FILENO;
+}
+
+/* Write text to fd and note whether it left a line open. */
+static void
+put(struct cli_state *state, int fd, const char *text)
+{
+	size_t n = strlen(text);
+
+	if (n == 0)
+		return;
+	clm_dprintf(fd, "%s", text);
+	state->midline[fd] = text[n - 1] != '\n';
+}
+
+/* Start a new line on fd unless one is already started. */
+static void
+newline(struct cli_state *state, int fd)
+{
+	if (state->midline[fd])
+		put(state, fd, "\n");
+}
+
+/* Write one whole trace line, in an escape set's color, on its own line. */
+static void
+trace(struct cli_state *state, const char *color, const char *text)
+{
+	int fd = trace_fd(state);
+	const struct esc *e = esc_for(fd);
+	char line[512];
+
+	newline(state, fd);
+	(void)snprintf(line, sizeof(line), "%s%s%s\n",
+	    color != NULL ? color : "", text, color != NULL ? e->reset : "");
+	put(state, fd, line);
+}
+
 static void
 cb_assistant_text(const char *text, void *user)
 {
 	struct cli_state *state = (struct cli_state *)user;
+
+	/* The answer starts on a line of its own after the reasoning. */
+	if (state->reasoning) {
+		newline(state, trace_fd(state));
+		if (!state->oneshot)
+			put(state, STDOUT_FILENO, "\n");
+		state->reasoning = 0;
+	}
 	/* Streaming delivers a reply in many pieces: prefix only the first. */
-	if (!state->oneshot && !state->mid_reply)
-		clm_dprintf(STDOUT_FILENO, "assistant> ");
+	if (!state->oneshot && !state->mid_reply) {
+		newline(state, STDOUT_FILENO);
+		put(state, STDOUT_FILENO, "assistant> ");
+	}
 	state->mid_reply = 1;
-	clm_dprintf(STDOUT_FILENO, "%s", text);
+	put(state, STDOUT_FILENO, text);
 }
 
 static void
 cb_reasoning(const char *text, void *user)
 {
-	(void)user;
-	clm_dprintf(STDOUT_FILENO, "%s%s%s", esc_dim, text, esc_reset);
+	struct cli_state *state = (struct cli_state *)user;
+	int fd = trace_fd(state);
+	const struct esc *e = esc_for(fd);
+
+	if (!state->reasoning)
+		newline(state, fd);
+	state->reasoning = 1;
+	clm_dprintf(fd, "%s", e->dim);
+	put(state, fd, text);
+	clm_dprintf(fd, "%s", e->reset);
 }
 
 static void
 cb_finish_reason(enum clm_finish_reason reason, void *user)
 {
-	(void)user;
+	struct cli_state *state = (struct cli_state *)user;
+	const struct esc *e = esc_for(trace_fd(state));
+
 	if (reason == CLM_FINISH_LENGTH)
-		clm_dprintf(STDOUT_FILENO,
-		    "\n%s[truncated: hit token limit]%s\n", esc_warn,
-		    esc_reset);
+		trace(state, e->warn, "[truncated: hit token limit]");
 	else if (reason == CLM_FINISH_CONTENT_FILTER)
-		clm_dprintf(STDOUT_FILENO, "\n%s[stopped: content filter]%s\n",
-		    esc_err, esc_reset);
+		trace(state, e->err, "[stopped: content filter]");
 	else if (reason == CLM_FINISH_EMPTY)
-		clm_dprintf(STDOUT_FILENO, "\n%s[empty response]%s\n", esc_warn,
-		    esc_reset);
+		trace(state, e->warn, "[empty response]");
 }
 
 static void
 cb_usage(const struct clm_usage *usage, void *user)
 {
-	((struct cli_state *)user)->mid_reply = 0;
-	clm_dprintf(STDOUT_FILENO, "%s[%d+%d tok", esc_dim,
-	    usage->prompt_tokens, usage->completion_tokens);
-	if (usage->cache_read_tokens > 0)
-		clm_dprintf(
-		    STDOUT_FILENO, ", %d cached", usage->cache_read_tokens);
-	if (usage->tokens_per_sec > 0)
-		clm_dprintf(
-		    STDOUT_FILENO, ", %.1f tok/s", usage->tokens_per_sec);
-	clm_dprintf(STDOUT_FILENO, "]%s\n", esc_reset);
+	struct cli_state *state = (struct cli_state *)user;
+	char line[160];
+	int n;
+
+	state->mid_reply = 0;
+	state->reasoning = 0;
+	/* The answer on stdout ends before the stats line. */
+	newline(state, STDOUT_FILENO);
+	n = snprintf(line, sizeof(line), "[%d+%d tok", usage->prompt_tokens,
+	    usage->completion_tokens);
+	if (usage->cache_read_tokens > 0 && n > 0 && (size_t)n < sizeof(line))
+		n += snprintf(line + n, sizeof(line) - (size_t)n, ", %d cached",
+		    usage->cache_read_tokens);
+	if (usage->tokens_per_sec > 0 && n > 0 && (size_t)n < sizeof(line))
+		n += snprintf(line + n, sizeof(line) - (size_t)n,
+		    ", %.1f tok/s", usage->tokens_per_sec);
+	if (n > 0 && (size_t)n < sizeof(line))
+		(void)snprintf(line + n, sizeof(line) - (size_t)n, "]");
+	trace(state, esc_for(trace_fd(state))->dim, line);
 }
 
 static void
 cb_tool_begin(const char *name, const char *args, void *user)
 {
-	((struct cli_state *)user)->mid_reply = 0;
-	clm_dprintf(STDOUT_FILENO, "[tool: %s %s]\n", name, args ? args : "");
+	struct cli_state *state = (struct cli_state *)user;
+	int fd = trace_fd(state);
+
+	state->mid_reply = 0;
+	state->reasoning = 0;
+	newline(state, fd);
+	clm_dprintf(fd, "[tool: %s %s]\n", name, args ? args : "");
+	state->midline[fd] = 0;
 }
 
 static void
 cb_tool_result(const char *name, const char *content,
     enum clm_tool_outcome outcome, void *user)
 {
-	(void)user;
+	struct cli_state *state = (struct cli_state *)user;
+	int fd = trace_fd(state);
+	const struct esc *e = esc_for(fd);
+
+	newline(state, fd);
 	switch (outcome) {
 	case CLM_TOOL_OK:
-		clm_dprintf(STDOUT_FILENO, "[result: %s]\n%s\n", name,
-		    content ? content : "");
+		clm_dprintf(
+		    fd, "[result: %s]\n%s\n", name, content ? content : "");
 		break;
 	case CLM_TOOL_FAILED:
-		clm_dprintf(STDOUT_FILENO, "%s[x %s]%s %s\n", esc_err, name,
-		    esc_reset, content ? content : "");
+		clm_dprintf(fd, "%s[x %s]%s %s\n", e->err, name, e->reset,
+		    content ? content : "");
 		break;
 	case CLM_TOOL_TIMEDOUT:
-		clm_dprintf(STDOUT_FILENO, "%s[timeout %s]%s %s\n", esc_warn,
-		    name, esc_reset, content ? content : "");
+		clm_dprintf(fd, "%s[timeout %s]%s %s\n", e->warn, name,
+		    e->reset, content ? content : "");
 		break;
 	}
+	state->midline[fd] = 0;
 }
 
 static void
 cb_tool_batch(size_t completed, size_t total, void *user)
 {
-	(void)user;
-	clm_dprintf(STDOUT_FILENO, "[tools %zu/%zu]\n", completed, total);
+	struct cli_state *state = (struct cli_state *)user;
+	char line[64];
+
+	(void)snprintf(line, sizeof(line), "[tools %zu/%zu]", completed, total);
+	trace(state, NULL, line);
 }
 
 /*
@@ -333,9 +429,11 @@ cb_turn_done(int status, void *user)
 {
 	struct cli_state *state = (struct cli_state *)user;
 	state->mid_reply = 0;
+	state->reasoning = 0;
 	if (clm_agent_take_history_edited(state->fa.agent))
 		session_after_compact(state);
 	if (status != 0 && !state->stopping) {
+		newline(state, STDERR_FILENO);
 		clm_dprintf(STDERR_FILENO, "error: %s\n",
 		    clm_agent_get_last_error(state->fa.agent));
 	}
@@ -359,9 +457,12 @@ cb_turn_done(int status, void *user)
 			state->compacting = 1;
 		}
 		clm_dprintf(STDOUT_FILENO, "\n");
+		state->midline[STDOUT_FILENO] = 0;
 		return;
 	}
 	clm_dprintf(STDOUT_FILENO, "\nuser> ");
+	/* The user's Enter ends the prompt line. */
+	state->midline[STDOUT_FILENO] = 0;
 }
 
 /*
@@ -1637,8 +1738,9 @@ main(int argc, char *argv[])
 	 * shows its own banner once curses is up, see tui_run). */
 	if (lcfg == NULL && config_load_err != NULL)
 		clm_dprintf(STDERR_FILENO,
-		    "%serror: config.lua failed to load: %s%s\n", esc_err,
-		    config_load_err, esc_reset);
+		    "%serror: config.lua failed to load: %s%s\n",
+		    esc_for(STDERR_FILENO)->err, config_load_err,
+		    esc_for(STDERR_FILENO)->reset);
 	if (lcfg != NULL) {
 		autofree char *adir = xdg_config_path("clm/agents");
 		const char *perm;
@@ -1672,6 +1774,29 @@ main(int argc, char *argv[])
 	if (r < 0) {
 		clm_dprintf(STDERR_FILENO,
 		    "error: cannot resolve the provider or model\n");
+		clm_lua_cfg_free(lcfg);
+		free(spec_provider);
+		return 1;
+	}
+	/* A named model or provider with no url in config is a mistake, not
+	 * a request for the local default. -u supplies the url itself. */
+	if (lcfg != NULL && api_base == NULL && !conn->found &&
+	    (model_name != NULL || prov_name != NULL)) {
+		if (prov_name != NULL)
+			clm_dprintf(STDERR_FILENO,
+			    "error: provider %s has no url in config.lua\n",
+			    prov_name);
+		else if (clm_lua_cfg_provider_str(lcfg, model_name, "url") !=
+		    NULL)
+			clm_dprintf(STDERR_FILENO,
+			    "error: %s is a provider; name a model too: "
+			    "-m %s/MODEL\n",
+			    model_name, model_name);
+		else
+			clm_dprintf(STDERR_FILENO,
+			    "error: model %s names no provider; use "
+			    "-m PROVIDER/%s, or give -u\n",
+			    model_name, model_name);
 		clm_lua_cfg_free(lcfg);
 		free(spec_provider);
 		return 1;
@@ -1947,7 +2072,8 @@ main(int argc, char *argv[])
 		while (!state->turn_done)
 			uv_run(loop, UV_RUN_ONCE);
 
-		clm_dprintf(STDOUT_FILENO, "\n");
+		newline(state, STDOUT_FILENO);
+		newline(state, STDERR_FILENO);
 		clm_front_agent_stop(&state->fa);
 		clm_host_uv_free(state->host);
 		(void)clm_drain_loop(loop);
@@ -1986,7 +2112,6 @@ main(int argc, char *argv[])
 		clm_dprintf(
 		    STDOUT_FILENO, "type 'quit' or 'exit' to stop.\n\n");
 		clm_dprintf(STDOUT_FILENO, "user> ");
-		run_stdin_batch(state, loop);
 		run_stdin_batch(state, loop);
 	} else {
 		clm_dprintf(STDOUT_FILENO, "clm agent. api: %s\n", endpoint);

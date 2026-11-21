@@ -157,9 +157,19 @@ A bare
 with no
 .Qq /
 is instead used directly as a literal model id to request from
-.Fl -url
-(or whatever connection is otherwise active), with no provider lookup
-and no per-model overrides applied.
+.Fl -url ,
+with no provider lookup and no per-model overrides applied.
+When
+.Pa config.lua
+is loaded, a bare
+.Ar model-id
+without
+.Fl -url ,
+or a
+.Ar provider
+with no
+.Va url ,
+is an error.
 Overrides whatever the active agent profile or
 .Pa config.lua Ns 's
 top-level
@@ -191,8 +201,9 @@ In the interactive UI it acts as an
 .Ic /effort
 override.
 .It Fl o Ar prompt , Fl -oneshot Ar prompt
-Run a single prompt headlessly and exit, printing only the assistant's
-reply (plus any tool-call/error lines) to standard output.
+Run a single prompt headlessly and exit.
+Only the assistant's reply goes to standard output.
+Reasoning, tool calls, token counts and errors go to standard error.
 The process exits 0 if the turn completed successfully, or 1 otherwise.
 .It Fl p Ar dir , Fl -plugins Ar dir
 Load Lua plugins from
