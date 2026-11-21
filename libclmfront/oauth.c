@@ -155,7 +155,12 @@ http_post_json(const char *url, const char *json, int *code, char **resp)
 		free(ctx.body);
 		return -1;
 	}
-	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, code);
+	{
+		long status = 0;
+
+		curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+		*code = (int)status;
+	}
 	curl_slist_free_all(hdrs);
 	curl_easy_cleanup(curl);
 	*resp = ctx.body ? ctx.body : strdup("");
