@@ -27,11 +27,15 @@ drawn from the JPL Institutional Coding Standard and the Power of Ten rules
 - All code shall compile cleanly with `-Wall -Wextra -Werror`. Zero warnings,
   zero exceptions. If the compiler is wrong, rewrite the code until it is
   clearly valid.
-- Run under UBSan and ASan regularly:
+- Before every commit, the normal build and the ASan + UBSan build shall
+  both compile cleanly and pass all tests:
   ```sh
+  meson test -C build
   meson setup build-asan -Db_sanitize=address,undefined
   meson test -C build-asan
   ```
+  Do not commit with a failing test or a sanitizer report, even one that
+  your change did not cause. Fix it first, or report it.
 - Fuzz harnesses are required for all code that parses external input.
 - No VLAs (`-Wvla`). No `alloca`. These eliminate a class of stack overflow
   bugs and make stack usage statically analyzable.

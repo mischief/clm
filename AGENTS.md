@@ -43,6 +43,13 @@ meson test -C build-asan
 ASan is not available on OpenBSD. See README.md for the OpenBSD trap-based
 UBSan alternative.
 
+### Before committing
+
+Both `build` and `build-asan` must compile with no warnings and pass
+`meson test`. A sanitizer report or test failure blocks the commit, even
+when your change did not cause it. If you changed a parser, also run its
+fuzz target (see README.md).
+
 ### Tooling
 
 These require clang-tools-extra and cppcheck (ports on OpenBSD, standard
