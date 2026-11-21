@@ -1547,9 +1547,14 @@ clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
 				args_str = printed_args;
 		}
 
-		inv->id = strdup(id != NULL ? cJSON_GetStringValue(id) : "");
-		inv->name =
-		    strdup(name != NULL ? cJSON_GetStringValue(name) : "");
+		/* A server can send any JSON type here; a non-string is "". */
+		{
+			const char *ids = cJSON_GetStringValue(id);
+			const char *names = cJSON_GetStringValue(name);
+
+			inv->id = strdup(ids != NULL ? ids : "");
+			inv->name = strdup(names != NULL ? names : "");
+		}
 		inv->args = strdup(args_str);
 		clm_debug("[tool] %s(%.*s)", inv->name,
 		    (int)(strlen(args_str) > 120 ? 120 : strlen(args_str)),
