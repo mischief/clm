@@ -235,10 +235,12 @@ agent_http_post(struct clm_agent *agent, const char *url, const char *body,
 
 /*
  * A metadata probe the agent does not wait on. clm_agent_free detaches the
- * ones still in flight, so a probe that lands later finds agent NULL.
+ * ones still in flight and cancels them; the callback then finds agent NULL
+ * and frees the probe.
  */
 struct agent_probe {
 	struct clm_agent *agent;
+	struct clm_http_call *call; /* NULL once the request is done */
 	LIST_ENTRY(agent_probe) entries;
 };
 
@@ -254,7 +256,8 @@ agent_probe_get(struct clm_agent *agent, const char *url,
 		return -ENOMEM;
 	p->agent = agent;
 	LIST_INSERT_HEAD(&agent->probes, p, entries);
-	r = agent_http_post(agent, url, NULL, success, error, NULL, p, NULL);
+	r = agent_http_post(
+	    agent, url, NULL, success, error, NULL, p, &p->call);
 	if (r < 0) {
 		/* No callback runs on a failed start. */
 		LIST_REMOVE(p, entries);
@@ -665,8 +668,14 @@ clm_agent_free(struct clm_agent *agent)
 		agent->rl_parked_turn = NULL;
 	}
 	while ((p = LIST_FIRST(&agent->probes)) != NULL) {
+		struct clm_http_call *pc = p->call;
+
 		LIST_REMOVE(p, entries);
 		p->agent = NULL;
+		/* The error callback frees p. A host that drops requests
+		 * without callbacks would otherwise leak it. */
+		if (pc != NULL && agent->host->http_cancel != NULL)
+			agent->host->http_cancel(pc);
 	}
 
 	clm_tools_detach(agent);
