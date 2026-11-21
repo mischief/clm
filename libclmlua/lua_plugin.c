@@ -1376,7 +1376,8 @@ clm_lua_load_plugins(struct clm_lua_env *env, const char *dir)
 	}
 	closedir(d);
 
-	qsort(names, nnames, sizeof(*names), name_cmp);
+	if (nnames > 0)
+		qsort((void *)names, nnames, sizeof(*names), name_cmp);
 
 	size_t dirlen = strlen(dir);
 	for (size_t i = 0; i < nnames; i++) {

@@ -2036,7 +2036,8 @@ tool_list_dir(struct clm_tool_invocation *inv, void *user)
 		names[nnames++] = nm;
 	}
 
-	qsort(names, nnames, sizeof(*names), namep_cmp);
+	if (nnames > 0)
+		qsort((void *)names, nnames, sizeof(*names), namep_cmp);
 
 	for (size_t i = 0; i < nnames; i++) {
 		size_t nlen = strlen(names[i]);
