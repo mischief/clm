@@ -71,23 +71,21 @@ clm_dprintf(int fd, const char *fmt, ...)
 }
 
 /*
- * Read the whole file into a malloc'd, NUL-terminated buffer. On success
+ * Read fd to its end into a malloc'd, NUL-terminated buffer. On success
  * stores the buffer in *out (free it), its byte length in *lenp (may be
  * NULL), and returns 0. On failure returns -errno and leaves *out NULL.
+ * The caller keeps fd and closes it.
  */
 static inline int
-clm_read_file(const char *path, char **out, size_t *lenp)
+clm_read_fd(int fd, char **out, size_t *lenp)
 {
 	char *buf = NULL;
 	size_t len = 0, cap = 0;
-	int fd, saved;
+	int saved;
 
 	*out = NULL;
 	if (lenp != NULL)
 		*lenp = 0;
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -errno;
 	for (;;) {
 		ssize_t n;
 		if (len + 1 >= cap) {
@@ -111,7 +109,6 @@ clm_read_file(const char *path, char **out, size_t *lenp)
 			break;
 		len += (size_t)n;
 	}
-	(void)close(fd);
 	if (buf == NULL) {
 		buf = malloc(1);
 		if (buf == NULL)
@@ -123,9 +120,25 @@ clm_read_file(const char *path, char **out, size_t *lenp)
 		*lenp = len;
 	return 0;
 fail:
-	(void)close(fd);
 	free(buf);
 	return -saved;
+}
+
+/* clm_read_fd() on the file at path. */
+static inline int
+clm_read_file(const char *path, char **out, size_t *lenp)
+{
+	int fd, r;
+
+	*out = NULL;
+	if (lenp != NULL)
+		*lenp = 0;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return -errno;
+	r = clm_read_fd(fd, out, lenp);
+	(void)close(fd);
+	return r;
 }
 
 /*

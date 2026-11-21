@@ -202,6 +202,11 @@ In the interactive UI it acts as an
 override.
 .It Fl o Ar prompt , Fl -oneshot Ar prompt
 Run a single prompt headlessly and exit.
+A
+.Ar prompt
+of
+.Ql -
+reads the whole prompt from standard input.
 Only the assistant's reply goes to standard output.
 Reasoning, tool calls, token counts and errors go to standard error.
 The process exits 0 if the turn completed successfully, or 1 otherwise.

@@ -1528,6 +1528,14 @@ tests.peers = function(url)
 	check(code == 0 and out:sub(-1) == "\n" and not has(out, " tok") and
 	    not has(out, "[tool:"),
 	    "peers: one-shot stdout holds only the answer, ended by a newline")
+	code, out = sys.run({ "/bin/sh", "-c",
+	    'printf "hello\\nfrom stdin\\n" | exec "$0" -u "$1" -m mock-model -o -',
+	    BIN, url }, {})
+	check(code == 0 and #out > 1, "peers: -o - takes the prompt from stdin")
+	code, out = run_both({ "/bin/sh", "-c",
+	    'exec "$0" -u "$1" -m mock-model -o - </dev/null', BIN, url }, {})
+	check(code == 1 and has(out, "empty prompt"),
+	    "peers: -o - with empty stdin is an error")
 	t:pump(2.0)
 	check(has(t:text(), "hello from the other agent"),
 	    "peers: the running agent receives it")

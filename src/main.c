@@ -66,7 +66,9 @@ usage(const char *prog)
 	    "  peer send TARGET      message a running session\n"
 	    "  peer listen --name ID receive messages sent to ID; see clm "
 	    "peer -h\n"
-	    "  -o, --oneshot PROMPT  run one prompt headless and exit\n"
+	    "  -o, --oneshot PROMPT  run one prompt headless and exit; - reads "
+	    "it\n"
+	    "                        from stdin\n"
 	    "  -f, --forever PROMPT  TUI mode: submit PROMPT, then "
 	    "auto-resubmit it\n"
 	    "                        every time a turn completes with nothing "
@@ -1706,6 +1708,24 @@ main(int argc, char *argv[])
 			usage(argv[0]);
 			return 1;
 		}
+	}
+
+	/* -o - reads the whole prompt from stdin. */
+	autofree char *stdin_prompt = NULL;
+	if (oneshot != NULL && strcmp(oneshot, "-") == 0) {
+		size_t plen = 0;
+
+		r = clm_read_fd(STDIN_FILENO, &stdin_prompt, &plen);
+		if (r < 0) {
+			clm_dprintf(STDERR_FILENO, "error: reading stdin: %s\n",
+			    strerror(-r));
+			return 1;
+		}
+		if (plen == 0 || strspn(stdin_prompt, " \t\r\n") == plen) {
+			clm_dprintf(STDERR_FILENO, "error: empty prompt\n");
+			return 1;
+		}
+		oneshot = stdin_prompt;
 	}
 
 	/* Find the session before the agent profile loads: a resumed session
