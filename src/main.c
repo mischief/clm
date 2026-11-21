@@ -1460,8 +1460,8 @@ main(int argc, char *argv[])
 	char *oneshot = NULL;
 	char *forever_prompt = NULL;
 	char *daemon_prompt = NULL;
-	struct clm_session *dsess = NULL; /* daemon -r ID */
-	struct clm_history drestore;      /* its log, replayed at start */
+	struct clm_session *sess = NULL; /* -r ID, or a new session */
+	struct clm_history restore;      /* its log, replayed at start */
 	int drepaired = 0;
 	int stream = 1;
 	int headless = 0;
@@ -1470,11 +1470,11 @@ main(int argc, char *argv[])
 	 * with disable_parallel_tool_calls = 0. */
 	struct clm_cfg cfg = {.disable_parallel_tool_calls = true};
 	struct cli_state *state;
-	struct clm_front_opts fo;
 	uv_loop_t *loop;
-	/* Heap: it holds the url, provider and model names, and the frame is
-	 * kept small. Freed on every way out; cfg points into it until then. */
+	/* Heap, to keep the frame small. Freed on every way out; cfg points
+	 * into conn, which holds the url, provider and model names. */
 	autofree struct clm_front_conn *conn = calloc(1, sizeof(*conn));
+	autofree struct clm_front_opts *fo = calloc(1, sizeof(*fo));
 	const char *spec_model = NULL;
 	const char *prov_name = NULL;
 	const char *endpoint;
@@ -1666,9 +1666,9 @@ main(int argc, char *argv[])
 	}
 
 	/* Provider, model and the connection they name, in one place. */
-	r = conn == NULL ? -ENOMEM
-	                 : clm_front_conn_resolve(lcfg, prov_name,
-	                       spec_provider, model_name, conn);
+	r = conn == NULL || fo == NULL ? -ENOMEM
+	                               : clm_front_conn_resolve(lcfg, prov_name,
+	                                     spec_provider, model_name, conn);
 	if (r < 0) {
 		clm_dprintf(STDERR_FILENO,
 		    "error: cannot resolve the provider or model\n");
@@ -1738,8 +1738,6 @@ main(int argc, char *argv[])
 
 	if (oneshot == NULL && !headless && isatty(STDIN_FILENO) &&
 	    isatty(STDOUT_FILENO)) {
-		struct clm_session *sess = NULL;
-		struct clm_history restore;
 		struct clm_history *restorep = NULL;
 		int rc;
 		int repaired_tool_calls = 0;
@@ -1807,22 +1805,22 @@ main(int argc, char *argv[])
 	 * A daemon with -r keeps one session under a fixed id across
 	 * restarts: resume it if it exists, create it if not.
 	 */
-	clm_history_init(&drestore);
+	clm_history_init(&restore);
 	if (daemon_prompt != NULL && resume_id != NULL) {
-		r = clm_session_load(NULL, resume_id, &drestore, NULL);
+		r = clm_session_load(NULL, resume_id, &restore, NULL);
 		if (r == 0) {
 			drepaired =
-			    clm_history_repair_dangling_tool_calls(&drestore);
-			r = clm_session_open(NULL, resume_id, &dsess);
+			    clm_history_repair_dangling_tool_calls(&restore);
+			r = clm_session_open(NULL, resume_id, &sess);
 		} else if (r == -ENOENT) {
 			r = clm_session_create_id(NULL, resume_id, model_name,
 			    cfg.provider_name, clm_lua_cfg_get_agent_name(lcfg),
-			    &dsess);
+			    &sess);
 		}
 		if (r < 0) {
 			clm_dprintf(STDERR_FILENO, "error: session %s: %s\n",
 			    resume_id, strerror(-r));
-			clm_history_free(&drestore);
+			clm_history_free(&restore);
 			return 1;
 		}
 	}
@@ -1832,11 +1830,11 @@ main(int argc, char *argv[])
 	state = calloc(1, sizeof(*state));
 	if (state == NULL) {
 		clm_dprintf(STDERR_FILENO, "error: out of memory\n");
-		clm_session_free(dsess);
-		clm_history_free(&drestore);
+		clm_session_free(sess);
+		clm_history_free(&restore);
 		return 1;
 	}
-	state->session = dsess;
+	state->session = sess;
 
 	loop = uv_default_loop();
 	state->loop = loop;
@@ -1848,9 +1846,9 @@ main(int argc, char *argv[])
 	 * system prompt stays the same across restarts and the server's
 	 * prompt cache still matches. Otherwise key it by pid; the empty ones
 	 * are removed on the way out and the sweep takes the rest. */
-	if (dsess != NULL) {
+	if (sess != NULL) {
 		host_block = clm_cli_scratch_attach(
-		    clm_session_id(dsess), sysinfo, true, &scratch);
+		    clm_session_id(sess), sysinfo, true, &scratch);
 		if (host_block != NULL)
 			cfg.system_prompt_suffix = host_block;
 	} else {
@@ -1871,27 +1869,26 @@ main(int argc, char *argv[])
 		return 1;
 	}
 
-	memset(&fo, 0, sizeof(fo));
-	fo.cfg = &cfg;
-	fo.host = state->host;
-	fo.loop = loop;
-	fo.callbacks = &cli_callbacks;
-	fo.user = state;
-	fo.lcfg = lcfg;
-	fo.effort = effort;
-	fo.compact_effort = compact_effort;
-	fo.spool = cb_spool;
-	fo.spool_user = state;
+	fo->cfg = &cfg;
+	fo->host = state->host;
+	fo->loop = loop;
+	fo->callbacks = &cli_callbacks;
+	fo->user = state;
+	fo->lcfg = lcfg;
+	fo->effort = effort;
+	fo->compact_effort = compact_effort;
+	fo->spool = cb_spool;
+	fo->spool_user = state;
 	/* Client-only peer messaging: a headless run can find and message the
 	 * agents that are running, but does not advertise itself -- it exits
 	 * as soon as its turn does. */
-	fo.peer_id = NULL;
-	fo.plugin_dir = plugin_dir;
-	fo.seed_plugins = true;
-	fo.opt_plugins = opt_plugins;
-	fo.status = cb_mcp_status;
-	fo.status_user = state;
-	r = clm_front_agent_start(&fo, &state->fa);
+	fo->peer_id = NULL;
+	fo->plugin_dir = plugin_dir;
+	fo->seed_plugins = true;
+	fo->opt_plugins = opt_plugins;
+	fo->status = cb_mcp_status;
+	fo->status_user = state;
+	r = clm_front_agent_start(fo, &state->fa);
 	if (r < 0) {
 		clm_dprintf(
 		    STDERR_FILENO, "error: failed to create agent (%d)\n", r);
@@ -1903,8 +1900,8 @@ main(int argc, char *argv[])
 	/* Learn what the model takes before the first turn; the turn waits
 	 * for the answer. */
 	(void)clm_agent_check_connection(state->fa.agent);
-	if (!TAILQ_EMPTY(&drestore)) {
-		if (clm_agent_restore_history(state->fa.agent, &drestore) < 0)
+	if (!TAILQ_EMPTY(&restore)) {
+		if (clm_agent_restore_history(state->fa.agent, &restore) < 0)
 			clm_dprintf(STDERR_FILENO,
 			    "warning: could not restore session %s; "
 			    "starting fresh\n",
@@ -1915,7 +1912,7 @@ main(int argc, char *argv[])
 			    "repaired)\n",
 			    resume_id, drepaired);
 	}
-	clm_history_free(&drestore);
+	clm_history_free(&restore);
 	/* Auto mode without a hook would be plain allow-all. */
 	if (auto_mode && clm_agent_pre_tool_hook_count(state->fa.agent) == 0) {
 		clm_dprintf(STDERR_FILENO,
@@ -1932,7 +1929,7 @@ main(int argc, char *argv[])
 		free(spec_provider);
 		return 1;
 	}
-	clm_front_agent_connect_mcp(&state->fa, &fo);
+	clm_front_agent_connect_mcp(&state->fa, fo);
 	clm_cli_wait_mcp_ready(loop, CLM_MCP_READY_WAIT_MS);
 
 	if (oneshot != NULL) {

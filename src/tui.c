@@ -3521,12 +3521,18 @@ cmd_agent(struct ui *u, const char *arg)
 			split_provider_model(
 			    model_name, &spec_provider, &spec_model);
 			const char *prov = spec_provider;
-			struct clm_front_conn conn;
+			/* Heap: conn is large, and newcfg points into it. */
+			autofree struct clm_front_conn *conn =
+			    calloc(1, sizeof(*conn));
 			const char *sprompt =
 			    clm_lua_cfg_get_str(u->lcfg, "system_prompt");
 
+			if (conn == NULL) {
+				ui_push(u, ST_ERROR, "\nout of memory\n");
+				return;
+			}
 			if (clm_front_conn_resolve(
-			        u->lcfg, prov, NULL, spec_model, &conn) < 0) {
+			        u->lcfg, prov, NULL, spec_model, conn) < 0) {
 				ui_push(u, ST_ERROR,
 				    "\nprovider or model name too long\n");
 				return;
@@ -3539,7 +3545,7 @@ cmd_agent(struct ui *u, const char *arg)
 
 			/* Rebuild cfg. */
 			int r;
-			struct clm_cfg newcfg = conn.cfg;
+			struct clm_cfg newcfg = conn->cfg;
 			struct clm_front_opts fo;
 
 			newcfg.system_prompt = sprompt;

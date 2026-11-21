@@ -420,10 +420,10 @@ source_oauth_args(struct ui *u, uint64_t generation, size_t wstart, size_t wlen)
 	}
 
 	if (words == 1) {
-		const char *matches[MAX_CANDIDATES];
+		const char *matches[sizeof(verbs) / sizeof(verbs[0])];
 		size_t n = 0;
 
-		for (size_t i = 0; i < 2; i++)
+		for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); i++)
 			if (strncmp(verbs[i], prefix, typed) == 0)
 				matches[n++] = verbs[i];
 		if (n == 0)
