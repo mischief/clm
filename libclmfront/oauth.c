@@ -14,6 +14,7 @@
 
 #include <time.h>
 
+#include "clm/cleanup.h"
 #include "oauth.h"
 #include "libclm/sha256_internal.h"
 /* base64url (RFC 4648 §5, unpadded)                                  */
@@ -584,7 +585,9 @@ clm_oauth_resolve(
 
 	for (;;) {
 		struct clm_oauth_store st;
-		const char *scope;
+		/* Owned: the store is freed before the save falls back to it.
+		 */
+		autofree char *scope = NULL;
 
 		if (clm_oauth_store_load(path, &st) != 0) {
 			if (err != NULL)
@@ -611,9 +614,10 @@ clm_oauth_resolve(
 			break;
 		}
 
-		scope = st.scope;
-		rc = clm_oauth_refresh(cid, st.refresh_token, scope, &na, &nr,
-		    &ei, &rtei, &nscope, &errbody);
+		if (st.scope != NULL)
+			scope = strdup(st.scope);
+		rc = clm_oauth_refresh(cid, st.refresh_token, st.scope, &na,
+		    &nr, &ei, &rtei, &nscope, &errbody);
 		clm_oauth_store_free(&st);
 
 		if (rc == 0) {
