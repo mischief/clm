@@ -2,6 +2,8 @@
 #ifndef CLM_LUA_PLUGIN_H
 #define CLM_LUA_PLUGIN_H
 
+#include <stdint.h>
+
 #include "clm/clm_export.h"
 
 struct clm_agent;
