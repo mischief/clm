@@ -1,0 +1,31 @@
+# Cross file: fully static x86_64 binary via zig cc.
+#
+# zig ships musl's sources and headers, so this needs no sysroot and no
+# cross-toolchain -- only `zig` on PATH. Every third-party dependency,
+# ncursesw included, comes from the wraps in subprojects/:
+#
+#   meson setup build-x64 --cross-file cross/x86_64-linux-musl-zig \
+#     -Dstatic=true -Dtests=false --default-library=static --prefer-static \
+#     --force-fallback-for=curl,libuv,cjson,md4c,openssl,lua,ncursesw
+#
+[binaries]
+c = ['zig', 'cc', '-target', 'x86_64-linux-musl']
+cpp = ['zig', 'c++', '-target', 'x86_64-linux-musl']
+ar = '@DIRNAME@/zig-ar'
+ranlib = ['zig', 'ranlib']
+strip = 'llvm-strip'
+pkg-config = 'pkg-config'
+
+[properties]
+# A directory that does not exist: pkg-config then finds none of the build
+# machine's libraries, and every dependency comes from a subproject.
+pkg_config_libdir = '@DIRNAME@/no-pkgconfig'
+
+[host_machine]
+system = 'linux'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+
+[built-in options]
+c_link_args = ['-static']

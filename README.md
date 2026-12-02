@@ -352,42 +352,39 @@ musl has no `<sys/queue.h>`; `compat/sys/queue.h` (vendored from glibc,
 BSD-3-Clause) is picked up automatically as a fallback via `-idirafter`
 only when the system doesn't provide one.
 
-### aarch64, without a cross-toolchain
+### With zig, without a cross-toolchain
 
-`cross/aarch64-linux-musl-zig` builds a static-PIE aarch64 binary using
-`zig cc` as the cross compiler. zig ships musl's sources and headers, so
-this needs no aarch64 sysroot and no crossdev target — only `zig` on
-`PATH`. Every third-party dependency comes from the wraps in
-`subprojects/` — except ncursesw, which needs one build of its own:
+`cross/x86_64-linux-musl-zig` and `cross/aarch64-linux-musl-zig` build a
+static-PIE binary with `zig cc` as the compiler. zig ships musl's sources
+and headers, so this needs no sysroot and no crossdev target, only `zig`
+on `PATH`. Every third-party dependency comes from the wraps in
+`subprojects/`, ncursesw included:
 
 ```sh
-cross/build-ncurses.sh ncurses-6.5.tar.gz   # once, into the sysroot
 meson setup build-a64 --cross-file cross/aarch64-linux-musl-zig \
   -Dstatic=true -Dtests=false --default-library=static --prefer-static \
-  --force-fallback-for=curl,libuv,cjson,md4c,openssl
+  --force-fallback-for=curl,libuv,cjson,md4c,openssl,lua,ncursesw
 meson compile -C build-a64 src/clm
 ```
 
-Two things the cross file works around:
+Notes:
 
-- ncursesw has no WrapDB wrap, so the TUI's one hard dependency comes
-  from a sysroot instead. `cross/build-ncurses.sh` builds it with the
-  same `zig cc` target and installs the static library and its `.pc`
-  file under `$HOME/aarch64-musl-sysroot`, which is what the cross
-  file's `sys_root` and `pkg_config_libdir` point at. Two of its
-  configure flags matter: `--with-pic`, because the static PIE link
-  rejects ncurses' non-PIC relocations, and `--with-fallbacks`, which
-  compiles a handful of terminal descriptions into the binary. Embedded
-  targets often ship no terminfo database at all, and without a
-  fallback entry the TUI dies at startup with `Error opening terminal`
-  whatever `TERM` says.
+- ncurses has no meson port. The `ncurses` wrap runs its own configure
+  and make through meson's `external_project` module, so the build
+  machine needs `make` and a native C compiler. It compiles a handful of
+  terminal descriptions into the library, so the TUI starts on a target
+  with no terminfo database.
+- The cross files point `pkg_config_libdir` at a directory that does not
+  exist, so no library of the build machine gets into the binary.
 - zig's linker cannot read thin archives, which meson builds for every
   uninstalled static library. `cross/zig-ar` wraps `zig ar` and drops
   the `T` flag.
+- `meson install` also installs the ncurses headers and library from the
+  subproject. Use `meson install --skip-subprojects` to install only clm.
 
-Test the result under `qemu-aarch64`. Build only the `src/clm` target:
-cJSON's own test executables fail the same thin-archive link, and
-nothing needs them.
+Test an aarch64 result under `qemu-aarch64`. Build only the `src/clm`
+target: cJSON's own test executables fail the same thin-archive link,
+and nothing needs them.
 
 ## Sanitizers
 
