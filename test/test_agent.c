@@ -1757,6 +1757,65 @@ test_compact_effort(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/*
+ * Compaction caps its output, so a model that loops on the summary stops
+ * before the client's stall timeout. A backend that refuses the cap gets
+ * the request again without it.
+ */
+static void
+test_compact_cap(uv_loop_t *loop)
+{
+	static const char summary[] =
+	    "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,"
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"SUMMARY\"}}]}";
+	struct tstate st = {0};
+	struct canned_server *srv;
+	size_t n;
+
+	st.loop = loop;
+	st.effort = "low";
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+
+	compact_turns(&st, srv);
+	CHECK(
+	    !last_has(srv, "\"max_tokens\""), "compact cap: turns have no cap");
+	canned_reply(srv, summary);
+	CHECK(clm_agent_compact(st.agent) == 0, "compact cap: accepted");
+	run_until_done(&st);
+	st.turn_done = 0;
+	CHECK(st.turn_status == 0, "compact cap: compaction ok");
+	CHECK(last_has(srv, "\"max_tokens\":8000"),
+	    "compact cap: twice the target with effort none");
+
+	/* The backend refuses the cap: one resend without it. */
+	compact_turns(&st, srv);
+	canned_reply_status(srv, 400,
+	    "{\"error\":{\"message\":\"unsupported parameter max_tokens\"}}");
+	canned_reply(srv, summary);
+	n = canned_request_count(srv);
+	CHECK(clm_agent_compact(st.agent) == 0, "compact cap: accepted");
+	run_until_done(&st);
+	st.turn_done = 0;
+	CHECK(st.turn_status == 0, "compact cap: fallback succeeds");
+	CHECK(canned_request_count(srv) == n + 2,
+	    "compact cap: refused request is sent once more");
+	CHECK(!last_has(srv, "\"max_tokens\""),
+	    "compact cap: the resend has no cap");
+
+	/* An effort other than none leaves room to think. */
+	compact_turns(&st, srv);
+	CHECK(clm_agent_set_compact_effort(st.agent, "session") == 0,
+	    "compact cap: set session");
+	canned_reply(srv, summary);
+	CHECK(clm_agent_compact(st.agent) == 0, "compact cap: accepted");
+	run_until_done(&st);
+	CHECK(last_has(srv, "\"max_tokens\":24384"),
+	    "compact cap: room to think with an effort");
+
+	teardown(&st, srv);
+}
+
 /* A normal content-filter finish must also leave a durable error diagnostic,
  * not merely notify the UI and report an apparently successful empty turn. */
 static void
@@ -5434,6 +5493,7 @@ test_agent_suite(void *arg)
 	test_compact_reasoning_fallback(&loop);
 	test_compact_content_filter(&loop);
 	test_compact_effort(&loop);
+	test_compact_cap(&loop);
 	test_content_filter_fails_turn(&loop);
 	test_responses_compact(&loop);
 	test_compact_http_error_detail(&loop);

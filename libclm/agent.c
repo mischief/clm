@@ -1394,9 +1394,16 @@ static const char compact_prompt[] =
 #define CLM_COMPACT_TARGET_MIN 500
 #define CLM_COMPACT_TARGET_MAX 4000
 
-/* The length line of compact_prompt, scaled to the window. */
-static void
-compact_target(const struct clm_agent *agent, char *buf, size_t len)
+/*
+ * The output cap of a compaction: twice the target, plus room to think when
+ * the effort is not "none". A model that loops on its summary stops here
+ * instead of running past the client's stall timeout.
+ */
+#define CLM_COMPACT_CAP_THINK 16384
+
+/* The summary size in tokens, or 0 when the window is unknown. */
+static int64_t
+compact_target_tokens(const struct clm_agent *agent)
 {
 	int64_t budget = agent->ctx_max;
 	int64_t t;
@@ -1404,16 +1411,58 @@ compact_target(const struct clm_agent *agent, char *buf, size_t len)
 	if (agent->autocompact_tokens > 0 &&
 	    (budget <= 0 || agent->autocompact_tokens < budget))
 		budget = agent->autocompact_tokens;
-	if (budget <= 0) {
-		(void)snprintf(buf, len, "Aim for 2000-4000 tokens.");
-		return;
-	}
+	if (budget <= 0)
+		return 0;
 	t = budget * CLM_COMPACT_TARGET_PCT / 100;
 	if (t < CLM_COMPACT_TARGET_MIN)
 		t = CLM_COMPACT_TARGET_MIN;
 	if (t > CLM_COMPACT_TARGET_MAX)
 		t = CLM_COMPACT_TARGET_MAX;
-	(void)snprintf(buf, len, "Aim for at most %lld tokens.", (long long)t);
+	return t;
+}
+
+/* The length line of compact_prompt, scaled to the window. */
+static void
+compact_target(const struct clm_agent *agent, char *buf, size_t len)
+{
+	int64_t t = compact_target_tokens(agent);
+
+	if (t == 0)
+		(void)snprintf(buf, len, "Aim for 2000-4000 tokens.");
+	else
+		(void)snprintf(
+		    buf, len, "Aim for at most %lld tokens.", (long long)t);
+}
+
+/*
+ * Set the output cap of a compaction request. Anthropic keeps its own fixed
+ * max_tokens: it must stay above the thinking budget.
+ */
+static void
+compact_cap(struct clm_agent *agent, cJSON *req, const char *effort)
+{
+	int64_t t = compact_target_tokens(agent);
+	int64_t cap;
+	const char *key;
+
+	if (agent->compact_cap_off)
+		return;
+	switch (agent->llm->provider) {
+	case CLM_PROVIDER_OPENAI:
+	case CLM_PROVIDER_OLLAMA:
+		key = "max_tokens";
+		break;
+	case CLM_PROVIDER_OPENAI_RESPONSES:
+		key = "max_output_tokens";
+		break;
+	default:
+		return;
+	}
+	cap = 2 * (t > 0 ? t : CLM_COMPACT_TARGET_MAX);
+	if (effort == NULL || strcmp(effort, "none") != 0)
+		cap += CLM_COMPACT_CAP_THINK;
+	cJSON_DeleteItemFromObjectCaseSensitive(req, key);
+	cJSON_AddItemToObject(req, key, cJSON_CreateNumber((double)cap));
 }
 
 /*
@@ -1545,6 +1594,7 @@ compact_done(struct clm_agent *agent)
 
 static void compact_post(struct clm_agent *agent);
 static bool compact_effort_retry(struct clm_agent *agent, const char *body);
+static bool compact_cap_retry(struct clm_agent *agent, const char *body);
 
 /* Resend a compaction request that was turned away by a rate limit. */
 static void
@@ -1615,7 +1665,8 @@ compact_success_cb(struct clm_http_response *resp, void *user)
 
 	if (status == 400 && resp != NULL) {
 		agent->compact_resume_chain = resume;
-		if (compact_effort_retry(agent, resp->body)) {
+		if (compact_cap_retry(agent, resp->body) ||
+		    compact_effort_retry(agent, resp->body)) {
 			clm_http_response_free(resp);
 			return;
 		}
@@ -1886,6 +1937,7 @@ compact_build(struct clm_agent *agent, const char *effort)
 		return -ENOMEM;
 	if (tools != NULL && ops->forbid_tool_calls != NULL)
 		ops->forbid_tool_calls(req);
+	compact_cap(agent, req, effort);
 
 	/* curl borrows the POST body (CURLOPT_POSTFIELDS), so it must outlive
 	 * the request; stash it and free it when the request completes. */
@@ -1920,6 +1972,22 @@ compact_effort_retry(struct clm_agent *agent, const char *body)
 	return true;
 }
 
+/* A 400 that names the cap field: resend once without the cap. */
+static bool
+compact_cap_retry(struct clm_agent *agent, const char *body)
+{
+	if (agent->compact_cap_off || body == NULL ||
+	    (strstr(body, "max_tokens") == NULL &&
+	        strstr(body, "max_output_tokens") == NULL))
+		return false;
+	agent->compact_cap_off = true;
+	clm_debug("compaction cap refused, resending without it");
+	if (compact_build(agent, compact_effort(agent)) < 0)
+		return false;
+	compact_post(agent);
+	return true;
+}
+
 int
 clm_agent_compact(struct clm_agent *agent)
 {
@@ -1932,6 +2000,7 @@ clm_agent_compact(struct clm_agent *agent)
 		return -EBUSY;
 	}
 
+	agent->compact_cap_off = false;
 	r = compact_build(agent, compact_effort(agent));
 	if (r < 0)
 		return r;

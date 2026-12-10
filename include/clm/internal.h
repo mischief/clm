@@ -113,6 +113,7 @@ struct clm_agent {
 	bool compact_effort_changed;  /* this compaction overrode the effort */
 	bool compact_effort_fallback; /* already resent with the session effort
 	                               */
+	bool compact_cap_off;         /* the server refused the output cap */
 	time_t
 	    last_time_stamp; /* wall clock of the last injected time context */
 	struct clm_tool_batch *active_batch;
