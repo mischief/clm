@@ -1817,22 +1817,18 @@ compact_post(struct clm_agent *agent)
 }
 
 /*
- * The effort for a compaction request. A summary gains nothing from
- * reasoning, so with no setting this is "none" when the session sends an
- * effort at all. Anthropic has no "none", and a change to its thinking
- * settings drops the cached messages, so it keeps the session effort.
+ * The effort for a compaction request. With no setting it is the session
+ * effort. Some chat templates and providers put the effort in the system
+ * prompt or the cache key, so a different effort misses the prompt cache.
  */
 static const char *
 compact_effort(const struct clm_agent *agent)
 {
 	const char *e = agent->compact_effort;
 
-	if (e != NULL)
-		return strcmp(e, "session") == 0 ? agent->llm->effort : e;
-	if (agent->llm->effort == NULL ||
-	    agent->llm->provider == CLM_PROVIDER_ANTHROPIC)
+	if (e == NULL || strcmp(e, "session") == 0)
 		return agent->llm->effort;
-	return "none";
+	return e;
 }
 
 /* Build the compaction request with `effort` into agent->compact_body. */

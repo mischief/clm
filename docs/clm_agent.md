@@ -437,16 +437,13 @@ borrowed from the agent.
 **clm\_agent\_set\_compact\_effort**()
 sets the effort of compaction requests only.
 With
-`NULL`,
-the default, a compaction request sends
-"none"
-when the agent has an effort set, because reasoning adds nothing to a
-summary.
-On Anthropic it keeps the agent effort: Anthropic has no
-"none",
-and a change of thinking settings drops its cached messages.
-"session"
-always keeps the agent effort.
+`NULL`
+or
+"session",
+the default, a compaction request keeps the agent effort.
+A different effort can miss the prompt cache: some chat templates put
+the effort in the system prompt, and on Anthropic a change of thinking
+settings drops the cached messages.
 When the server refuses the compaction effort with a 400 that names the
 reasoning field, clm sends the request once more with the agent effort.
 

@@ -720,9 +720,8 @@ CLM_API int clm_agent_set_response_schema(
     struct clm_agent *agent, const char *schema);
 
 /*
- * Set the effort of compaction requests. NULL picks it: "none" when the
- * session sends an effort, except on Anthropic. "session" keeps the session
- * effort. Returns 0, -EINVAL, or -ENOMEM.
+ * Set the effort of compaction requests. NULL or "session", the default,
+ * keeps the session effort. Returns 0, -EINVAL, or -ENOMEM.
  */
 CLM_API int clm_agent_set_compact_effort(
     struct clm_agent *agent, const char *effort);

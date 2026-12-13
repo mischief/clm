@@ -197,19 +197,12 @@ command overrides both for one session.
 *compact\_effort*
 
 Reasoning effort of compaction requests only.
-Unset sends
-"none"
-when
-*effort*
-is set, except on Anthropic, which keeps
-*effort*.
+Unset or
 "session"
-always keeps
+keeps
 *effort*.
-Set a value such as
-"minimal"
-for a backend that refuses
-"none".
+A different effort can miss the prompt cache: some chat templates put
+the effort in the system prompt.
 A per-model entry overrides this provider-wide value.
 
 *context\_size*, *autocompact\_pct*, *autocompact\_tokens*, *vision*, *audio*, *file\_uploads*

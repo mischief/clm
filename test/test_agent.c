@@ -1650,9 +1650,10 @@ last_has(const struct canned_server *srv, const char *s)
 }
 
 /*
- * Compaction sends effort "none": reasoning adds nothing to a summary. The
- * turns keep the session effort, and a backend that refuses "none" gets
- * the request again with the session effort.
+ * Compaction keeps the session effort by default, so the prompt cache
+ * still hits. An explicit compaction effort applies to compaction only,
+ * and a backend that refuses it gets the request again with the session
+ * effort.
  */
 static void
 test_compact_effort(uv_loop_t *loop)
@@ -1670,6 +1671,18 @@ test_compact_effort(uv_loop_t *loop)
 	CHECK(srv != NULL, "canned_start");
 
 	compact_turns(&st, srv);
+	canned_reply(srv, summary);
+	CHECK(clm_agent_compact(st.agent) == 0, "compact effort: accepted");
+	run_until_done(&st);
+	st.turn_done = 0;
+	CHECK(st.turn_status == 0, "compact effort: compaction ok");
+	CHECK(last_has(srv, "\"reasoning_effort\":\"low\""),
+	    "compact effort: default keeps the session effort");
+
+	/* An explicit effort applies to compaction only. */
+	compact_turns(&st, srv);
+	CHECK(clm_agent_set_compact_effort(st.agent, "none") == 0,
+	    "compact effort: set none");
 	canned_reply(srv, summary);
 	CHECK(clm_agent_compact(st.agent) == 0, "compact effort: accepted");
 	run_until_done(&st);
@@ -1696,7 +1709,7 @@ test_compact_effort(uv_loop_t *loop)
 	CHECK(last_has(srv, "\"reasoning_effort\":\"low\""),
 	    "compact effort: the resend uses the session effort");
 
-	/* "session" opts out. */
+	/* "session" is the same as the default. */
 	compact_turns(&st, srv);
 	CHECK(clm_agent_set_compact_effort(st.agent, "session") == 0,
 	    "compact effort: set session");
@@ -1710,7 +1723,7 @@ test_compact_effort(uv_loop_t *loop)
 	/* No session effort: nothing is added. */
 	compact_turns(&st, srv);
 	CHECK(clm_agent_set_compact_effort(st.agent, NULL) == 0,
-	    "compact effort: set auto");
+	    "compact effort: set default");
 	CHECK(clm_agent_set_effort(st.agent, NULL) == 0,
 	    "compact effort: clear effort");
 	canned_reply(srv, summary);
@@ -1794,8 +1807,8 @@ test_responses_compact(uv_loop_t *loop)
 	CHECK(req != NULL && strstr(req, "\"messages\"") == NULL,
 	    "responses compact: request omits messages");
 	CHECK(req != NULL &&
-	        strstr(req, "\"reasoning\":{\"effort\":\"none\"}") != NULL,
-	    "responses compact: effort none sent");
+	        strstr(req, "\"reasoning\":{\"effort\":\"low\"}") != NULL,
+	    "responses compact: session effort sent");
 
 	teardown(&st, srv);
 }
