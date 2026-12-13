@@ -1,7 +1,9 @@
 # clm-gtk shares the frontends' helpers, in ../libclmfront.
-gtk_dep = dependency('gtk4', version: '>=4.12', required: get_option('gtk'))
+# System includes, so warnings in GTK's own headers do not fail -Werror.
+gtk_dep = dependency('gtk4', version: '>=4.12', required: get_option('gtk'),
+  include_type: 'system')
 adw_dep = dependency('libadwaita-1', version: '>=1.6',
-  required: get_option('gtk'))
+  required: get_option('gtk'), include_type: 'system')
 
 # clm-gtk needs the lua plugin layer, like the cli. Asked for outright, say
 # so instead of quietly building nothing.
