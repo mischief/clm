@@ -207,7 +207,7 @@ cb_assistant_text(const char *text, void *user)
 	clm_debug("[content] %.*s",
 	    (int)(strlen(text) > 200 ? 200 : strlen(text)), text);
 	if (!u->started_assist) {
-		ui_push(u, ST_LABEL, "\nclm>\n");
+		ui_push(u, ST_NORMAL, "\n");
 		u->started_assist = true;
 	}
 	ui_push(u, ST_ASSIST, text);
@@ -1189,8 +1189,6 @@ seg_attr(struct ui *u, enum ui_style style)
 		switch (style) {
 		case ST_USER:
 			return COLOR_PAIR(1);
-		case ST_LABEL:
-			return COLOR_PAIR(8);
 		case ST_PERM:
 			return COLOR_PAIR(9);
 		case ST_REASON:
@@ -1207,7 +1205,6 @@ seg_attr(struct ui *u, enum ui_style style)
 	} else {
 		switch (style) {
 		case ST_USER:
-		case ST_LABEL:
 			return A_BOLD;
 		case ST_PERM:
 			return A_BOLD | A_UNDERLINE;
@@ -2763,7 +2760,7 @@ draw_transcript(struct ui *u)
 			rseg_push(u, seg_attr(u, ST_META), line, strlen(line));
 			continue;
 		}
-		rseg_push(u, seg_attr(u, ST_USER), "\nyou> ", 6);
+		rseg_push(u, seg_attr(u, ST_NORMAL), "\n", 1);
 		rseg_push(u, seg_attr(u, ST_USER), text, strlen(text));
 		(void)snprintf(line, sizeof(line), "  (queued)\n");
 		rseg_push(u, seg_attr(u, ST_META), line, strlen(line));
@@ -2870,7 +2867,7 @@ do_submit(struct ui *u, const char *prompt, bool echo)
 	 * growing-transcript fix, just triggered by a new turn starting
 	 * instead of an existing one streaming. */
 	if (echo) {
-		ui_push(u, ST_USER, "\nyou> ");
+		ui_push(u, ST_NORMAL, "\n");
 		ui_push(u, ST_USER, prompt);
 		ui_push(u, ST_USER, "\n");
 		echo_note(u, prompt);
@@ -2963,7 +2960,7 @@ drain_steering_one(struct ui *u)
 	 * "[steering: ...]" treatment, so the transcript doesn't distinguish
 	 * a mid-turn nudge from a normal turn-start prompt once it lands. */
 	if (item.text[0] != '\0') {
-		ui_push(u, ST_USER, "\nyou> ");
+		ui_push(u, ST_NORMAL, "\n");
 		ui_push(u, ST_USER, item.text);
 		ui_push(u, ST_USER, "\n");
 	}
@@ -5296,7 +5293,6 @@ init_colors(struct ui *u)
 	init_pair(5, COLOR_BLACK, COLOR_BLUE); /* status bar */
 	init_pair(6, 10, -1);                  /* reasoning: Solarized base01 */
 	init_pair(7, COLOR_GREEN, -1);         /* code (inline and block) */
-	init_pair(8, COLOR_CYAN, -1);          /* assistant "clm>" label */
 	/*
 	 * Reserved for attention, not decoration: red = error; yellow = warning
 	 * / timeout / tool-call permission prompts (the "about to do something,
@@ -5352,7 +5348,7 @@ replay_transcript(struct ui *u, const struct clm_history *h)
 				break;
 			if (replay_peer_message(u, m->content))
 				break;
-			ui_push(u, ST_USER, "\nyou> ");
+			ui_push(u, ST_NORMAL, "\n");
 			ui_push(u, ST_USER, m->content);
 			ui_push(u, ST_USER, "\n");
 			break;
@@ -5366,7 +5362,7 @@ replay_transcript(struct ui *u, const struct clm_history *h)
 				tally_tool(cnt, tc->name);
 			}
 			if (m->content != NULL && m->content[0] != '\0') {
-				ui_push(u, ST_LABEL, "\nclm>\n");
+				ui_push(u, ST_NORMAL, "\n");
 				ui_push(u, ST_ASSIST, m->content);
 				ui_push(u, ST_NORMAL, "\n");
 			}

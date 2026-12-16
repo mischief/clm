@@ -33,7 +33,6 @@ enum ui_style {
 	ST_NORMAL,
 	ST_USER,     /* the user's prompt echo */
 	ST_ASSIST,   /* assistant answer text */
-	ST_LABEL,    /* the "clm>" answer label */
 	ST_PERM,     /* tool-permission prompt (orange) */
 	ST_REASON,   /* dim "thinking" channel */
 	ST_TOOL,     /* tool invocation summary line */
@@ -273,7 +272,7 @@ struct ui {
 	                        */
 	char *shell_cmd;
 
-	/* Prompts the transcript already shows as "you>", so cb_message
+	/* Prompts the transcript already shows as the user's, so cb_message
 	 * does not show them again as events. */
 	char *echoed[8];
 	size_t n_echoed;

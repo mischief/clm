@@ -724,7 +724,7 @@ end
 
 tests.shell_escape = function(url)
 	-- "! <cmd>" runs the command and sends its output to the model at
-	-- once, with no prompt typed and no "you>" echo.
+	-- once, with no prompt typed and no echo of the message it sends.
 	local reqlog = STATE_HOME .. "/shell-requests.jsonl"
 
 	mock.request_log(reqlog)
@@ -733,8 +733,10 @@ tests.shell_escape = function(url)
 	t:send("! echo shellmark\r")
 	check(t:wait_for("Yellow", 15),
 	    "shell_escape: the model answers the output unprompted")
-	check(has(t:text(), "[! exit 0]") and not has(t:text(), "you>"),
-	    "shell_escape: output shows once, with no you> line")
+	local txt = t:text()
+	check(has(txt, "[! exit 0]") and count(txt, "shellmark") == 2 and
+	    not has(txt, "[shell]"),
+	    "shell_escape: output shows once, with no echo of the message")
 	t:close()
 	mock.request_log(nil)
 	check(has(read_file(reqlog) or "", "[shell] $ echo shellmark\\n"
@@ -764,21 +766,29 @@ end
 tests.paste = function(url)
 	-- A pasted multi-line block must land as one submitted turn, not one
 	-- per embedded newline.
+	local reqlog = STATE_HOME .. "/paste-requests.jsonl"
+
+	mock.request_log(reqlog)
 	local t = driver.new(BIN, url, { rows = 24, cols = 80 })
 
 	t:wait_for("online", 8)
 	t:send(driver.PASTE_START .. "line one\rline two\rline three" ..
 	    driver.PASTE_END)
 	t:pump(0.3)
-	check(not has(t:text(), "you>"),
+	check((read_file(reqlog) or "") == "",
 	    "paste: embedded newlines don't auto-submit while pasting")
 	check(has(t:text(), "line one") and has(t:text(), "line three"),
 	    "paste: all three lines landed in the input box")
 
 	t:send("\r")
 	must(t:wait_for("Apple", 15), "no reply after submitting paste")
+	-- Give any queued split turns time to reach the server.
+	t:pump(1.0)
 	local txt = t:text()
-	check(count(txt, "you>") == 1,
+	mock.request_log(nil)
+	local log = read_file(reqlog) or ""
+	check(count(log, "\n") == 1 and
+	    has(log, "line one\\nline two\\nline three"),
 	    "paste: the whole paste became exactly one submitted turn")
 	check(has(txt, "line one") and has(txt, "line two") and
 	    has(txt, "line three"),
