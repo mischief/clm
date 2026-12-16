@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -747,14 +748,70 @@ resolve_session_prefix(const char *frag)
 	return match;
 }
 
+/* The terminal size on stdout, or 24x80 when it is unknown. */
+static void
+term_size(int *rows, int *cols)
+{
+	struct winsize ws;
+
+	*rows = 24;
+	*cols = 80;
+	if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0) {
+		if (ws.ws_row > 0)
+			*rows = ws.ws_row;
+		if (ws.ws_col > 0)
+			*cols = ws.ws_col;
+	}
+}
+
+/*
+ * Print s and a newline, cut to at most max bytes. A UTF-8 byte is at most
+ * one cell, so the line fits in max cells. Do not cut inside a sequence.
+ */
+static void
+print_cut(const char *s, size_t max)
+{
+	size_t len = strlen(s);
+
+	if (len > max) {
+		len = max;
+		while (len > 0 && ((unsigned char)s[len] & 0xc0) == 0x80)
+			len--;
+	}
+	clm_dprintf(STDOUT_FILENO, "%.*s\n", (int)len, s);
+}
+
+/* Print one picker entry in two lines, each cut to cols. */
+static void
+print_session_entry(size_t i, const struct clm_session_info *info, int cols)
+{
+	char when[32] = "?", head[256];
+	time_t created = (time_t)info->created;
+	struct tm tm;
+
+	if (created > 0 && localtime_r(&created, &tm) != NULL)
+		(void)strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tm);
+	(void)snprintf(head, sizeof(head), "%3zu) %s  %s  %s", i + 1, info->id,
+	    when, info->model != NULL ? info->model : "");
+	print_cut(head, (size_t)cols);
+	clm_dprintf(STDOUT_FILENO, "     ");
+	print_cut(info->first_user != NULL ? info->first_user : "(empty)",
+	    cols > 6 ? (size_t)cols - 6 : 1);
+}
+
+/*
+ * Ask the user to pick a saved session, newest first. The list shows one
+ * screen at a time: Enter shows the next screen, q quits, and a number
+ * picks any session, also one not shown yet.
+ */
 static char *
 pick_session(void)
 {
 	struct clm_session_info *infos = NULL;
-	size_t n = 0, i;
-	char line[32], *end, *id = NULL;
+	size_t n = 0, start = 0, end, page, i;
+	char line[32], *endp, *id = NULL;
 	unsigned long choice;
-	int r;
+	int rows, cols, r;
 
 	r = clm_session_list(NULL, &infos, &n);
 	if (r < 0) {
@@ -767,35 +824,40 @@ pick_session(void)
 		return NULL;
 	}
 
-	for (i = 0; i < n; i++) {
-		char when[32] = "?";
-		time_t created = (time_t)infos[i].created;
-		struct tm tm;
+	end = 0;
+	for (;;) {
+		if (start == end) {
+			/* Two lines per entry, one line for the prompt. */
+			term_size(&rows, &cols);
+			page = rows > 3 ? (size_t)(rows - 1) / 2 : 1;
+			end = start + page < n ? start + page : n;
+			for (i = start; i < end; i++)
+				print_session_entry(i, &infos[i], cols);
+		}
+		clm_dprintf(STDOUT_FILENO,
+		    "resume which session? [1-%zu, %sq to quit] ", n,
+		    end < n ? "Enter for more, " : "");
 
-		if (created > 0 && localtime_r(&created, &tm) != NULL)
-			(void)strftime(
-			    when, sizeof(when), "%Y-%m-%d %H:%M", &tm);
-		clm_dprintf(STDOUT_FILENO, "%3zu) %s  %s  %s\n     %s\n", i + 1,
-		    infos[i].id, when,
-		    infos[i].model != NULL ? infos[i].model : "",
-		    infos[i].first_user != NULL ? infos[i].first_user
-		                                : "(empty)");
-	}
-	clm_dprintf(STDOUT_FILENO, "resume which session? [1-%zu] ", n);
-
-	if (stdin_getline(line, sizeof(line)) == 0) {
-		clm_session_list_free(infos, n);
-		return NULL;
-	}
-	errno = 0;
-	choice = strtoul(line, &end, 10);
-	if (errno != 0 || end == line || choice < 1 || choice > n) {
+		if (stdin_getline(line, sizeof(line)) == 0)
+			break;
+		line[strcspn(line, "\r\n")] = '\0';
+		if (line[0] == '\0') {
+			if (end == n)
+				break;
+			start = end;
+			continue;
+		}
+		if (strcmp(line, "q") == 0)
+			break;
+		errno = 0;
+		choice = strtoul(line, &endp, 10);
+		if (errno == 0 && endp != line && *endp == '\0' &&
+		    choice >= 1 && choice <= n) {
+			id = strdup(infos[choice - 1].id);
+			break;
+		}
 		clm_dprintf(STDERR_FILENO, "no such session\n");
-		clm_session_list_free(infos, n);
-		return NULL;
 	}
-
-	id = strdup(infos[choice - 1].id);
 	clm_session_list_free(infos, n);
 	return id;
 }

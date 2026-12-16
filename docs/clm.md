@@ -263,7 +263,11 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	command.
 	With no
 	*id*,
-	present a numbered list of saved sessions to pick from.
+	present a numbered list of saved sessions, newest first, one screen at a
+	time.
+	Enter a number to pick a session, an empty line to show the next screen, or
+	**q**
+	to quit.
 	The session keeps the agent profile it ran under, unless
 	**-a**
 	names another.
