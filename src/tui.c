@@ -213,20 +213,11 @@ cb_assistant_text(const char *text, void *user)
 	ui_push(u, ST_ASSIST, text);
 }
 
-/* A blank line between the user's message and the block that follows. */
-static void
-gap_after_user(struct ui *u)
-{
-	if (u->nsegs > 0 && u->segs[u->nsegs - 1].style == ST_USER)
-		ui_push(u, ST_NORMAL, "\n");
-}
-
 static void
 cb_reasoning(const char *text, void *user)
 {
 	clm_debug("[reason] %.*s",
 	    (int)(strlen(text) > 200 ? 200 : strlen(text)), text);
-	gap_after_user(user);
 	ui_push(user, ST_REASON, text);
 }
 
@@ -269,7 +260,6 @@ push_tool_summary(struct ui *u, const char *verb, const char *detail)
 	packed[vn] = TOOL_SUMMARY_SEP;
 	memcpy(packed + vn + 1, detail != NULL ? detail : "", dn);
 	packed[vn + 1 + dn] = '\0';
-	gap_after_user(u);
 	ui_push(u, ST_TOOL, packed);
 	free(packed);
 }
@@ -678,7 +668,12 @@ cb_turn_done(int status, void *user)
 		ui_push(u, ST_META, clm_agent_get_last_error(u->fa.agent));
 		ui_push(u, ST_META, "]\n");
 	}
-	ui_push(u, ST_NORMAL, "\n");
+	/* The newline flushes the last line of the reply. Markdown ends that
+	 * line already, so a newline outside the reply would add a blank. */
+	if (u->nsegs > 0 && u->segs[u->nsegs - 1].style == ST_ASSIST)
+		ui_push(u, ST_ASSIST, "\n");
+	else
+		ui_push(u, ST_NORMAL, "\n");
 	if (u->compacting) {
 		u->compacting = false;
 		if (status == 0)
@@ -2387,7 +2382,7 @@ rebuild_render(struct ui *u, int w)
 	size_t last_tool_out = (size_t)-1, last_event = (size_t)-1;
 	size_t last_batch = (size_t)-1, collapse_end = (size_t)-1;
 	int agg[CLM_TALLY_N] = {0};
-	bool aggregating = false;
+	bool aggregating = false, after_user = false;
 
 	for (size_t i = 0; i < u->nrsegs; i++) {
 		if (u->rsegs[i].owned)
@@ -2461,6 +2456,13 @@ rebuild_render(struct ui *u, int w)
 			aggregating = true;
 			continue;
 		}
+		/* A tool call or reasoning gets a blank line between it and
+		 * the user's message. Other blocks start with one. */
+		if (after_user &&
+		    (aggregating || g->style == ST_TOOL ||
+		        g->style == ST_REASON))
+			rseg_push(u, seg_attr(u, ST_NORMAL), "\n", 1);
+		after_user = g->style == ST_USER;
 		if (aggregating) {
 			push_collapsed_summary(u, agg);
 			memset(agg, 0, sizeof(agg));
@@ -2481,8 +2483,11 @@ rebuild_render(struct ui *u, int w)
 		else
 			rseg_push_ref(u, seg_attr(u, g->style), g->text);
 	}
-	if (aggregating)
+	if (aggregating) {
+		if (after_user)
+			rseg_push(u, seg_attr(u, ST_NORMAL), "\n", 1);
 		push_collapsed_summary(u, agg);
+	}
 
 	u->built_gen = u->gen;
 	u->built_width = w;
