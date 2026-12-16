@@ -213,11 +213,20 @@ cb_assistant_text(const char *text, void *user)
 	ui_push(u, ST_ASSIST, text);
 }
 
+/* A blank line between the user's message and the block that follows. */
+static void
+gap_after_user(struct ui *u)
+{
+	if (u->nsegs > 0 && u->segs[u->nsegs - 1].style == ST_USER)
+		ui_push(u, ST_NORMAL, "\n");
+}
+
 static void
 cb_reasoning(const char *text, void *user)
 {
 	clm_debug("[reason] %.*s",
 	    (int)(strlen(text) > 200 ? 200 : strlen(text)), text);
+	gap_after_user(user);
 	ui_push(user, ST_REASON, text);
 }
 
@@ -260,6 +269,7 @@ push_tool_summary(struct ui *u, const char *verb, const char *detail)
 	packed[vn] = TOOL_SUMMARY_SEP;
 	memcpy(packed + vn + 1, detail != NULL ? detail : "", dn);
 	packed[vn + 1 + dn] = '\0';
+	gap_after_user(u);
 	ui_push(u, ST_TOOL, packed);
 	free(packed);
 }
@@ -4878,6 +4888,7 @@ answer_permission(struct ui *u, int ch)
 	ui_push(u, ST_PERM, "-> ");
 	ui_push(u, ST_PERM, label);
 	ui_push(u, ST_PERM, "\n");
+	ui_push(u, ST_NORMAL, "\n");
 	clm_tool_permission_respond(u->fa.agent, req, d);
 
 	/* Escape also cancels the rest of the turn (drain remaining). */
