@@ -268,6 +268,12 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	Enter a number to pick a session, an empty line to show the next screen, or
 	**q**
 	to quit.
+	**/***text*
+	shows only the sessions whose id, model or first prompt contains
+	*text*,
+	ignoring case; a lone
+	**/**
+	shows all again.
 	The session keeps the agent profile it ran under, unless
 	**-a**
 	names another.

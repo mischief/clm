@@ -799,17 +799,29 @@ print_session_entry(size_t i, const struct clm_session_info *info, int cols)
 	    cols > 6 ? (size_t)cols - 6 : 1);
 }
 
+/* True when pat, ignoring case, is in the entry's id, model or snippet. */
+static bool
+session_matches(const struct clm_session_info *info, const char *pat)
+{
+	return strcasestr(info->id, pat) != NULL ||
+	    (info->model != NULL && strcasestr(info->model, pat) != NULL) ||
+	    (info->first_user != NULL &&
+	        strcasestr(info->first_user, pat) != NULL);
+}
+
 /*
  * Ask the user to pick a saved session, newest first. The list shows one
- * screen at a time: Enter shows the next screen, q quits, and a number
- * picks any session, also one not shown yet.
+ * screen at a time: Enter shows the next screen, /TEXT shows only the
+ * sessions that contain TEXT, a lone / shows all again, and q quits. A
+ * number picks any session, also one not shown.
  */
 static char *
 pick_session(void)
 {
 	struct clm_session_info *infos = NULL;
-	size_t n = 0, start = 0, end, page, i;
-	char line[32], *endp, *id = NULL;
+	autofree size_t *view = NULL;
+	size_t n = 0, vn, start = 0, end = 0, page, i, m;
+	char line[256], *endp, *id = NULL;
 	unsigned long choice;
 	int rows, cols, r;
 
@@ -823,32 +835,58 @@ pick_session(void)
 		clm_dprintf(STDERR_FILENO, "no saved sessions\n");
 		return NULL;
 	}
+	/* view holds the indexes into infos that the list shows. */
+	view = calloc(n, sizeof(*view));
+	if (view == NULL) {
+		clm_session_list_free(infos, n);
+		return NULL;
+	}
+	for (i = 0; i < n; i++)
+		view[i] = i;
+	vn = n;
 
-	end = 0;
 	for (;;) {
 		if (start == end) {
 			/* Two lines per entry, one line for the prompt. */
 			term_size(&rows, &cols);
 			page = rows > 3 ? (size_t)(rows - 1) / 2 : 1;
-			end = start + page < n ? start + page : n;
+			end = start + page < vn ? start + page : vn;
 			for (i = start; i < end; i++)
-				print_session_entry(i, &infos[i], cols);
+				print_session_entry(
+				    view[i], &infos[view[i]], cols);
 		}
 		clm_dprintf(STDOUT_FILENO,
-		    "resume which session? [1-%zu, %sq to quit] ", n,
-		    end < n ? "Enter for more, " : "");
+		    "resume which session? [1-%zu, %s/text to search, "
+		    "q to quit] ",
+		    n, end < vn ? "Enter for more, " : "");
 
 		if (stdin_getline(line, sizeof(line)) == 0)
 			break;
 		line[strcspn(line, "\r\n")] = '\0';
 		if (line[0] == '\0') {
-			if (end == n)
+			if (end == vn)
 				break;
 			start = end;
 			continue;
 		}
 		if (strcmp(line, "q") == 0)
 			break;
+		if (line[0] == '/') {
+			for (i = 0, m = 0; i < n; i++)
+				if (session_matches(&infos[i], line + 1))
+					m++;
+			if (m == 0) {
+				clm_dprintf(STDERR_FILENO,
+				    "no session matches %s\n", line + 1);
+				continue;
+			}
+			for (i = 0, m = 0; i < n; i++)
+				if (session_matches(&infos[i], line + 1))
+					view[m++] = i;
+			vn = m;
+			start = end = 0;
+			continue;
+		}
 		errno = 0;
 		choice = strtoul(line, &endp, 10);
 		if (errno == 0 && endp != line && *endp == '\0' &&

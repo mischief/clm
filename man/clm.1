@@ -246,6 +246,12 @@ time.
 Enter a number to pick a session, an empty line to show the next screen, or
 .Ic q
 to quit.
+.Ic / Ns Ar text
+shows only the sessions whose id, model or first prompt contains
+.Ar text ,
+ignoring case; a lone
+.Ic /
+shows all again.
 The session keeps the agent profile it ran under, unless
 .Fl a
 names another.
