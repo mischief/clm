@@ -27,6 +27,7 @@ struct tstate {
 	int vision;
 	int audio;
 	int file_uploads; /* also points base_url at /v1/messages */
+	int fast_timers;  /* host timers fire 100 times sooner */
 	const char *system_prompt;
 	const char *system_prompt_suffix;
 	const char *effort;
@@ -221,6 +222,22 @@ emit_binary(struct clm_tool_invocation *inv, void *user)
 	clm_tool_complete_buf(inv, buf);
 }
 
+/* The uv host's own timer_set, which fast_timer_set calls. */
+static int (*real_timer_set)(
+    void *ctx, uint64_t ms, clm_timer_cb cb, void *arg, struct clm_timer **out);
+
+/*
+ * A rate-limit backoff is a second or more. The tests that wait one out
+ * check that the turn retries, not how long it waits, so they run with
+ * the waits scaled down.
+ */
+static int
+fast_timer_set(
+    void *ctx, uint64_t ms, clm_timer_cb cb, void *arg, struct clm_timer **out)
+{
+	return real_timer_set(ctx, ms / 100, cb, arg, out);
+}
+
 static struct clm_agent *
 make_agent(struct tstate *st, int port)
 {
@@ -247,6 +264,10 @@ make_agent(struct tstate *st, int port)
 
 	r = clm_host_uv_new(st->loop, &st->host);
 	CHECK(r == 0, "clm_host_uv_new");
+	if (st->fast_timers) {
+		real_timer_set = st->host->timer_set;
+		st->host->timer_set = fast_timer_set;
+	}
 	r = clm_agent_new(&cfg, st->host, &callbacks, st, &agent);
 	CHECK(r == 0, "clm_agent_new");
 	if (st->effort != NULL)
@@ -1440,6 +1461,7 @@ test_compact_waits_out_rate_limit(uv_loop_t *loop)
 	struct clm_tool_def def = {0};
 
 	st.loop = loop;
+	st.fast_timers = 1;
 	srv = canned_start(loop);
 	CHECK(srv != NULL, "canned_start");
 
@@ -2855,6 +2877,7 @@ test_responses_rate_limit_is_waited_out(uv_loop_t *loop)
 	struct canned_server *srv;
 
 	st.loop = loop;
+	st.fast_timers = 1;
 	st.provider = CLM_PROVIDER_OPENAI_RESPONSES;
 	srv = canned_start(loop);
 	CHECK(srv != NULL, "canned_start");
@@ -3114,6 +3137,7 @@ test_rate_limit_retry(uv_loop_t *loop)
 	struct canned_server *srv;
 
 	st.loop = loop;
+	st.fast_timers = 1;
 	srv = canned_start(loop);
 	CHECK(srv != NULL, "canned_start");
 
@@ -3157,6 +3181,7 @@ test_rate_limit_delay_forms(uv_loop_t *loop)
 		struct canned_server *srv = canned_start(loop);
 
 		st.loop = loop;
+		st.fast_timers = 1;
 		CHECK(srv != NULL, "canned_start");
 		canned_reply_status(srv, 429, bodies[i]);
 		canned_reply(srv, final_reply);

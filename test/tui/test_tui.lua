@@ -46,6 +46,23 @@ local function run_both(argv, env)
 	    table.unpack(argv) }, env)
 end
 
+-- Pump the given instances until pred() is true or timeout seconds pass.
+-- Returns pred's last answer.
+local function wait_until(pred, timeout, ...)
+	local tuis = { ... }
+	local deadline = sys.now() + timeout
+
+	while not pred() do
+		if sys.now() >= deadline then
+			return false
+		end
+		for _, t in ipairs(tuis) do
+			t:pump(0.05)
+		end
+	end
+	return true
+end
+
 local function at(s, sub)
 	return s:find(sub, 1, true)
 end
@@ -1433,7 +1450,10 @@ tests.peers = function(url)
 
 	-- /clear starts a new session, and the socket carries the session id.
 	b:send("/clear\r")
-	b:pump(2.0)
+	wait_until(function()
+		local id = short_id(b)
+		return id ~= nil and id ~= b_id
+	end, 5, b)
 	local new_id = short_id(b)
 	check(new_id ~= nil and new_id ~= b_id,
 	    "peers: /clear gives the instance a new session id")
@@ -1459,8 +1479,11 @@ tests.peers = function(url)
 	    "no permission prompt for agent_send")
 	check(true, "peers: sending to another agent asks first")
 	a:send("y")
-	a:pump(2.5)
-	b:pump(2.0)
+	wait_until(function()
+		-- The message starts a turn in b; /model below needs it done.
+		return has(b:text(), "hello from the other agent") and
+		    has(b:text(), "Yellow") and has(status_line(b), "tok/s")
+	end, 5, a, b)
 	check(has(b:text(), "hello from the other agent"),
 	    "peers: the message reaches the agent at its new id")
 	check(has(b:text(), "peer "),
@@ -1478,8 +1501,12 @@ tests.peers = function(url)
 	check(b_meta ~= nil, "peers: the cleared session announces itself")
 	if b_meta ~= nil then
 		b:send("/model other-model\r")
-		b:pump(1.5)
-		local meta = json.decode(read_file(d .. "/" .. b_meta) or "{}")
+		local meta
+		wait_until(function()
+			meta = json.decode(read_file(d .. "/" .. b_meta) or
+			    "{}")
+			return meta.model == "other-model"
+		end, 5, b)
 		check(meta.model == "other-model",
 		    "peers: /model updates the announced model")
 	end
@@ -1546,7 +1573,7 @@ tests.peers = function(url)
 	    'exec "$0" -u "$1" -m mock-model -o - </dev/null', BIN, url }, {})
 	check(code == 1 and has(out, "empty prompt"),
 	    "peers: -o - with empty stdin is an error")
-	t:pump(2.0)
+	t:wait_for("hello from the other agent", 5)
 	check(has(t:text(), "hello from the other agent"),
 	    "peers: the running agent receives it")
 
@@ -1559,7 +1586,7 @@ tests.peers = function(url)
 	    "shell" }, {})
 	check(code == 0 and has(out, "delivered to"),
 	    "peers: clm peer send delivers to a running agent")
-	t:pump(2.0)
+	t:wait_for("peer cli", 5)
 	check(has(t:text(), "peer cli"),
 	    "peers: clm peer send shows as a message from cli")
 	code, out = sys.run({ BIN, "peer", "send", "nobody-here", "x" }, {})

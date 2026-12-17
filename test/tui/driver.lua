@@ -152,7 +152,7 @@ function Tui:wait_for(needle, timeout)
 	local deadline = sys.now() + (timeout or 10.0)
 
 	while sys.now() < deadline do
-		self:pump(0.2)
+		self:pump(0.05)
 		if self:text():find(needle, 1, true) then
 			return true
 		end

@@ -227,22 +227,20 @@ if have_lua
   )
 
   tui_script = files('tui/test_tui.lua')
-  tui_groups = {
-    'tui_basic': ['connection', 'offline', 'agent', 'markdown', 'resize',
-      'margin', 'editing', 'input_wrap', 'history', 'paste'],
-    'tui_scrollback': ['scrollback', 'scroll_stable', 'end_key'],
-    'tui_interaction': ['commands', 'effort', 'queueing', 'permission',
-      'allow_all', 'cancel', 'cancel_tools', 'tool_escapes', 'clear_gauge',
-      'help_popup', 'narrow_status', 'plugin_commands', 'plugin_load',
-      'expand_command',
-      'shell_escape'],
-    'tui_session': ['session', 'session_compact', 'resume_collapse',
-      'scratch', 'scratch_clear', 'peers', 'agent_switch', 'mcp_spawn_fail'],
-  }
-  foreach name, cases : tui_groups
-    test(name,
+  # One meson test per case, so the cases run in parallel. Each harness
+  # process has its own mock server and state directory.
+  tui_cases = ['connection', 'offline', 'agent', 'markdown', 'resize',
+    'margin', 'editing', 'input_wrap', 'history', 'paste', 'scrollback',
+    'scroll_stable', 'end_key', 'commands', 'effort', 'queueing',
+    'permission', 'allow_all', 'cancel', 'cancel_tools', 'tool_escapes',
+    'clear_gauge', 'help_popup', 'narrow_status', 'plugin_commands',
+    'plugin_load', 'expand_command', 'shell_escape', 'session',
+    'session_compact', 'resume_collapse', 'scratch', 'scratch_clear',
+    'peers', 'agent_switch', 'mcp_spawn_fail']
+  foreach case : tui_cases
+    test('tui_' + case,
       tui_harness,
-      args: tui_script + cases,
+      args: [tui_script, case],
       env: {'CLM_BIN': clm_exe.full_path()},
       depends: clm_exe,
       suite: 'tui',
