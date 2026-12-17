@@ -63,6 +63,8 @@ function M.new(binary, url, opts)
 		-- dir, never the developer's own state or cache.
 		XDG_STATE_HOME = M.STATE_HOME,
 		XDG_CACHE_HOME = M.STATE_HOME .. "/cache",
+		-- The test setup turns debug logging on; pass it through.
+		CLM_DEBUG_LOG = os.getenv("CLM_DEBUG_LOG"),
 	}
 	for k, v in pairs(opts.env or {}) do
 		env[k] = v

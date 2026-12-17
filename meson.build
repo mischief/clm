@@ -185,6 +185,10 @@ subdir('lua')
 subdir('man')
 
 if get_option('tests')
+  # Debug logging on, to /dev/null: every clm_debug call formats its
+  # arguments, so the sanitizers check them. Set CLM_DEBUG_LOG to keep a log.
+  add_test_setup('default', is_default: true,
+    env: {'CLM_DEBUG_LOG': '/dev/null'})
   subdir('test')
   subdir('fuzz')
 endif
