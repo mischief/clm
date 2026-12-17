@@ -1,3 +1,7 @@
+# clang-analyzer-unix.Malloc stays off: the analyzer does not model
+# __attribute__((cleanup)), so it reports a leak at each early return from
+# a function with an autofree variable. optin.performance.Padding reports
+# field order only.
 Checks: >
   bugprone-*,
   cert-err34-c,
@@ -7,7 +11,13 @@ Checks: >
   portability-*,
   -bugprone-easily-swappable-parameters,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
-  -clang-analyzer-unix.Malloc
+  -clang-analyzer-unix.Malloc,
+  -clang-analyzer-optin.performance.Padding
 
 HeaderFilterRegex: '.*'
 FormatStyle: file
+# A GCC build puts GCC-only flags in compile_commands.json, and -Werror
+# makes clang reject them. Ignore them.
+ExtraArgs:
+  - -Wno-unknown-warning-option
+  - -Wno-ignored-optimization-argument
