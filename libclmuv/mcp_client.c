@@ -381,11 +381,9 @@ static void mcp_tool_invoke(struct clm_tool_invocation *inv, void *user);
  * a later mcp_tool_ctx_free -- clm_tool_remove only frees the core registry
  * node's own strings; the tool_user pointer we handed it in clm_tool_def is
  * ours to free, since the core has no way to know how it was allocated).
- * Best effort: if this fails (OOM), the tool just won't be auto-removed or
- * its ctx freed on disconnect -- a lesser problem than failing registration
- * outright.
+ * Returns -ENOMEM when it cannot; the caller then removes the tool.
  */
-static void
+static int
 mcp_track_registered(struct clm_mcp_client *client, const char *full_name,
     struct mcp_tool_ctx *ctx)
 {
@@ -395,21 +393,22 @@ mcp_track_registered(struct clm_mcp_client *client, const char *full_name,
 	char *copy;
 
 	if (names == NULL)
-		return;
+		return -ENOMEM;
 	client->registered_names = names;
 
 	ctxs = realloc(client->registered_ctxs,
 	    (client->registered_count + 1) * sizeof(*ctxs));
 	if (ctxs == NULL)
-		return;
+		return -ENOMEM;
 	client->registered_ctxs = ctxs;
 
 	copy = strdup(full_name);
 	if (copy == NULL)
-		return;
+		return -ENOMEM;
 	client->registered_names[client->registered_count] = copy;
 	client->registered_ctxs[client->registered_count] = ctx;
 	client->registered_count++;
+	return 0;
 }
 
 static void
@@ -469,6 +468,14 @@ mcp_register_tools(struct clm_mcp_client *client, cJSON *tools)
 		}
 		ctx->client = client;
 		ctx->remote_name = strdup(rname);
+		if (desc == NULL || schema == NULL ||
+		    ctx->remote_name == NULL) {
+			mcp_tool_ctx_free(ctx);
+			free(full_name);
+			free(desc);
+			free(schema);
+			continue;
+		}
 
 		def.name = full_name;
 		def.description = desc;
@@ -477,11 +484,14 @@ mcp_register_tools(struct clm_mcp_client *client, cJSON *tools)
 		def.user = ctx;
 		def.timeout_ms = client->timeout_ms;
 
-		if (clm_tool_add(client->agent, &def) == 0) {
-			registered++;
-			mcp_track_registered(client, full_name, ctx);
-		} else {
+		if (clm_tool_add(client->agent, &def) != 0) {
 			mcp_tool_ctx_free(ctx);
+		} else if (mcp_track_registered(client, full_name, ctx) < 0) {
+			/* Untracked, it would outlive the client. */
+			(void)clm_tool_remove(client->agent, full_name);
+			mcp_tool_ctx_free(ctx);
+		} else {
+			registered++;
 		}
 
 		free(full_name);
