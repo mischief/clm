@@ -536,6 +536,8 @@ clm_agent_new(const struct clm_cfg *cfg, struct clm_host *host,
 	    cfg->model ? cfg->model : "local-model",
 	    cfg->disable_parallel_tool_calls);
 	if (r < 0) {
+		free(agent->models_url);
+		free(agent->props_url);
 		free(agent);
 		return r;
 	}

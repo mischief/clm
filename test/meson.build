@@ -17,7 +17,7 @@ test_cflags = []
 if cc.has_argument('-Wframe-larger-than=2048')
   test_cflags += ['-Wno-frame-larger-than']
 endif
-test_hardening_args = clm_hardening_args + test_cflags
+test_hardening_args = clm_test_base_args + test_cflags
 
 # Tiny TAP 13 harness shared by C test binaries. It intentionally has no
 # production dependency or install target.
@@ -195,6 +195,8 @@ endif
 test_md = executable('test_md',
   files('test_md.c') + tap_src,
   link_with: [md_render_lib],
+  # md_render allocates through clm_af_* under -Dalloc_fail.
+  dependencies: get_option('alloc_fail') ? [clm_dep] : [],
   include_directories: [tap_inc, md_render_inc],
   c_args: ['-D_XOPEN_SOURCE=700'], # wcwidth(3) is XSI
 )

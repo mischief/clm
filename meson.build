@@ -133,6 +133,14 @@ foreach a : suppress_args
     clm_hardening_args += [a]
   endif
 endforeach
+# Tests take these without the alloc_fail macros below.
+clm_test_base_args = clm_hardening_args
+# Test only: the library code allocates through libclm/alloc_fail.c.
+if get_option('alloc_fail')
+  foreach f : ['malloc', 'calloc', 'realloc', 'strdup', 'strndup']
+    clm_hardening_args += '-D' + f + '=clm_af_' + f
+  endforeach
+endif
 
 # Hardening: exploit mitigations (FORTIFY_SOURCE, RELRO/BIND_NOW; PIE is
 # 'b_pie=true' in default_options above instead, see the comment there).

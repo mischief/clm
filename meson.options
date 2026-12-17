@@ -19,3 +19,7 @@ option('gtk', type: 'feature', value: 'auto',
 option('latspi_dir', type: 'string', value: '',
   description: 'latspi source tree (built in build/); runs the clm-gtk ' +
     'test, which skips without it')
+option('alloc_fail', type: 'boolean', value: false,
+  description: 'Test only: fail allocations at random when ' +
+    'CLM_ALLOC_FAIL=SEED:N[:SKIP] is set. Needs ' +
+    '-Ddefault_library=static. See test/alloc_fail.sh.')

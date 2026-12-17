@@ -6,6 +6,15 @@ clm_core_src = files('agent.c', 'http.c', 'llm.c', 'log.c', 'tools.c', 'history.
 
 cjson_dep = dependency('libcjson', fallback: ['cjson', 'libcjson_dep'], kwargs: static_kw)
 
+# Test only. The other libraries call the hidden clm_af_* functions, so
+# all of them must be static archives in one executable.
+if get_option('alloc_fail')
+  if get_option('default_library') != 'static' and not want_static
+    error('-Dalloc_fail=true needs -Ddefault_library=static')
+  endif
+  clm_core_src += files('alloc_fail.c')
+endif
+
 clm_core_deps = [
   cjson_dep,
 ]
