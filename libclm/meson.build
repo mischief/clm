@@ -68,16 +68,18 @@ clm_dep = declare_dependency(
 )
 
 # The public headers, as <clm/...>. The rest of include/clm is internal.
-# Each library installs the headers of its own API.
-install_headers(
+# Each library installs the headers of its own API and adds them to
+# clm_public_headers, which man/meson.build checks for doc coverage.
+clm_lib_headers = files(
   '../include/clm/clm.h',
   '../include/clm/clm_export.h',
   '../include/clm/compress.h',
   '../include/clm/history.h',
   '../include/clm/host.h',
   '../include/clm/http.h',
-  subdir: 'clm',
 )
+install_headers(clm_lib_headers, subdir: 'clm')
+clm_public_headers = clm_lib_headers
 import('pkgconfig').generate(clm_lib,
   name: 'clm',
   description: 'Embeddable LLM agent library',

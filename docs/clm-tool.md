@@ -650,6 +650,7 @@ clm.tool_register("hello", {
 
 [clm(1)](clm.md),
 [clm_agent(3)](clm_agent.md),
+[clm_lua_env_new(3)](clm_lua_env_new.md),
 [clm_tool_add(3)](clm_tool_add.md),
 [clm-config(5)](clm-config.md),
 [clm-session(5)](clm-session.md)

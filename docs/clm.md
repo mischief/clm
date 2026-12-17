@@ -715,7 +715,12 @@ prints a summary of these commands.
 [clm_agent(3)](clm_agent.md),
 [clm_history_init(3)](clm_history_init.md),
 [clm_host(3)](clm_host.md),
+[clm_lua_env_new(3)](clm_lua_env_new.md),
+[clm_mcp_connect(3)](clm_mcp_connect.md),
+[clm_peer_start(3)](clm_peer_start.md),
+[clm_session_open(3)](clm_session_open.md),
 [clm_tool_add(3)](clm_tool_add.md),
+[clm_tools_register_shell(3)](clm_tools_register_shell.md),
 [clm-config(5)](clm-config.md),
 [clm-session(5)](clm-session.md),
 [clm-tool(5)](clm-tool.md)

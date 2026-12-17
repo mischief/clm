@@ -1,0 +1,378 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 17, 2026
+.Dt CLM_PEER_START 3
+.Os
+.Sh NAME
+.Nm clm_peer_start ,
+.Nm clm_peer_register_tools ,
+.Nm clm_peer_set_model ,
+.Nm clm_peer_free ,
+.Nm clm_peer_list ,
+.Nm clm_peer_send ,
+.Nm clm_peer_request ,
+.Nm clm_peer_listen_open ,
+.Nm clm_peer_listen_id ,
+.Nm clm_peer_listen_next ,
+.Nm clm_peer_listen_close
+.Nd send messages between clm agents
+.Sh SYNOPSIS
+.In clm/peer.h
+.Ft int
+.Fo clm_peer_start
+.Fa "struct clm_agent *agent"
+.Fa "struct uv_loop_s *loop"
+.Fa "const char *id"
+.Fa "const char *name"
+.Fa "const char *model"
+.Fa "clm_peer_msg_cb cb"
+.Fa "void *user"
+.Fa "struct clm_peer **out"
+.Fc
+.Ft int
+.Fn clm_peer_register_tools "struct clm_agent *agent"
+.Ft void
+.Fn clm_peer_set_model "struct clm_peer *p" "const char *model"
+.Ft void
+.Fn clm_peer_free "struct clm_peer *p"
+.Ft char *
+.Fn clm_peer_list void
+.Ft int
+.Fo clm_peer_send
+.Fa "const char *target"
+.Fa "const char *from"
+.Fa "const char *from_name"
+.Fa "const char *text"
+.Fa "char *to"
+.Fa "size_t tolen"
+.Fa "char *err"
+.Fa "size_t errlen"
+.Fc
+.Ft int
+.Fo clm_peer_request
+.Fa "const char *target"
+.Fa "const char *from_name"
+.Fa "const char *text"
+.Fa "int timeout_ms"
+.Fa "char **reply"
+.Fa "char *to"
+.Fa "size_t tolen"
+.Fa "char *err"
+.Fa "size_t errlen"
+.Fc
+.Ft int
+.Fo clm_peer_listen_open
+.Fa "const char *id"
+.Fa "const char *name"
+.Fa "struct clm_peer_listener **out"
+.Fc
+.Ft const char *
+.Fn clm_peer_listen_id "const struct clm_peer_listener *l"
+.Ft int
+.Fo clm_peer_listen_next
+.Fa "struct clm_peer_listener *l"
+.Fa "int timeout_ms"
+.Fa "const char *only_from"
+.Fa "struct clm_peer_msg *msg"
+.Fc
+.Ft void
+.Fn clm_peer_listen_close "struct clm_peer_listener *l"
+.Sh DESCRIPTION
+Each clm agent can bind a unix socket, so that other agents of the same
+user can find it and send it text.
+The sockets are in
+.Ev XDG_RUNTIME_DIR Ns Pa /clm ,
+or in
+.Pa /tmp/clm- Ns Ar uid
+when that variable is not set.
+The directory must belong to the user.
+Each socket
+.Ar id Ns Pa .sock
+has a metadata file
+.Ar id Ns Pa .json
+next to it.
+A message is one line of JSON.
+The recipient answers each line, so the sender knows if the message was
+refused.
+A message holds at most 8192 bytes of text.
+.Pp
+These functions are in libclmuv.
+.Ss Agents
+.Fn clm_peer_start
+binds the socket of
+.Fa agent
+on
+.Fa loop ,
+and sets
+.Fa *out .
+.Fa id
+names the socket; clm uses the session id.
+.Fa name
+and
+.Fa model
+are written to the metadata for listings.
+.Fa name
+defaults to
+.Qq clm .
+When
+.Fa id
+is
+.Dv NULL ,
+the agent does not bind a socket.
+It can find and send to other agents, but they cannot send to it.
+.Pp
+A message that arrives goes to the agent through
+.Fn clm_agent_notify ,
+with a header that names the sender.
+The model sees it at its next call.
+Before that,
+.Fa cb ,
+when not
+.Dv NULL ,
+is called:
+.Bd -literal -offset indent
+typedef void (*clm_peer_msg_cb)(const char *from,
+    const char *name, const char *text, void *user);
+.Ed
+.Pp
+It gets the sender id, the sender name (which can be
+.Dv NULL ) ,
+the text and
+.Fa user .
+The strings are valid only during the call.
+.Pp
+.Fn clm_peer_register_tools
+adds two tools to
+.Fa agent :
+.Ic agents_list
+lists the other agents, and
+.Ic agent_send
+sends one of them a message.
+Their schemas do not change when agents come and go, so the cached
+prompt prefix stays the same.
+The tools act for the
+.Vt struct clm_peer
+that was started last in the process.
+They fail while no peer is started.
+.Pp
+.Fn clm_peer_set_model
+writes a new model name to the metadata, for example after a model
+switch.
+It does nothing for a peer without an id.
+.Pp
+.Fn clm_peer_free
+removes the socket and the metadata, if the socket is still the one
+that this peer bound, and closes the connections.
+It accepts
+.Dv NULL .
+Free the peer before the agent.
+The last part of the memory is released on a later iteration of the
+loop.
+.Ss Without an agent
+These functions do not need an agent or a loop.
+They use blocking sockets with short time limits.
+.Pp
+.Fn clm_peer_list
+returns a JSON array of the live agents and listeners.
+Each entry has the keys
+.Va id ,
+.Va short ,
+.Va name ,
+.Va model ,
+.Va cwd ,
+.Va started
+and, for a listener,
+.Va kind .
+The function removes the sockets of processes that died.
+The caller frees the string with
+.Xr free 3 .
+.Pp
+.Fn clm_peer_send
+sends
+.Fa text
+to the one agent that
+.Fa target
+names.
+A whole id or a whole name matches before a part of an id.
+The message is signed with
+.Fa from
+and
+.Fa from_name ;
+.Fa from_name
+defaults to
+.Fa from .
+.Fa to
+gets the full id of the recipient.
+When the recipient refuses the message,
+.Fa err
+gets its reason.
+No socket has the id
+.Dv CLM_PEER_CLI_ID
+.Pq Qq cli ,
+so a message signed with it cannot get a reply.
+.Pp
+.Fn clm_peer_request
+opens a temporary listener with the id
+.Qq cli- Ns Ar pid ,
+sends
+.Fa text
+to
+.Fa target
+with a request for a reply, and waits up to
+.Fa timeout_ms
+for one message from the recipient.
+A negative
+.Fa timeout_ms
+waits without a limit.
+On success,
+.Fa *reply
+gets the text, which the caller frees with
+.Xr free 3 .
+.Pp
+.Fn clm_peer_listen_open
+binds a listener that other agents address as
+.Fa id .
+.Fa id
+has 1 to 63 letters, digits,
+.Ql \&. ,
+.Ql _
+and
+.Ql - .
+It does not start with
+.Ql \&.
+and is not
+.Qq cli .
+.Fa name
+is shown in listings and defaults to
+.Fa id .
+.Fn clm_peer_listen_id
+returns the id of
+.Fa l ,
+valid until the listener is closed.
+.Pp
+.Fn clm_peer_listen_next
+waits for the next message, answers it, and fills
+.Fa msg :
+.Bd -literal -offset indent
+struct clm_peer_msg {
+	char from[64];
+	char from_name[128];
+	char *text;         /* the caller frees it */
+	bool wants_reply;
+};
+.Ed
+.Pp
+When
+.Fa only_from
+is not
+.Dv NULL ,
+the listener refuses messages from other ids and continues to wait.
+A negative
+.Fa timeout_ms
+waits without a limit.
+.Pp
+.Fn clm_peer_listen_close
+closes the listener and removes its socket and metadata.
+It accepts
+.Dv NULL .
+.Ss Threads
+Call
+.Fn clm_peer_start ,
+.Fn clm_peer_set_model
+and
+.Fn clm_peer_free
+on the thread that runs
+.Fa loop .
+.Fn clm_peer_send ,
+.Fn clm_peer_request
+and
+.Fn clm_peer_listen_next
+block.
+.Fn clm_peer_send
+waits up to about 1.25 seconds for the recipient.
+The
+.Ic agent_send
+tool calls it on the loop thread.
+.Sh RETURN VALUES
+.Fn clm_peer_start ,
+.Fn clm_peer_register_tools ,
+.Fn clm_peer_listen_open
+and
+.Fn clm_peer_listen_next
+return 0, or a negative
+.Va errno
+value.
+.Pp
+.Fn clm_peer_send
+returns 0 when the recipient took the message.
+It returns 1 when the message was sent but the recipient did not answer
+in time; a busy recipient reads it later.
+Otherwise it returns a negative
+.Va errno
+value.
+.Pp
+.Fn clm_peer_request
+returns 0 when a reply arrived, or a negative
+.Va errno
+value from the send or from the wait.
+.Pp
+.Fn clm_peer_list
+returns
+.Dv NULL
+on error.
+.Fn clm_peer_listen_id
+returns
+.Dv NULL
+for a
+.Dv NULL
+listener.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EACCES
+The socket directory is not a directory that belongs to the user.
+.It Bq Er EADDRINUSE
+.Fn clm_peer_start :
+a live process serves
+.Fa id
+already, or the socket could not be bound.
+.Fn clm_peer_listen_open :
+a live agent or listener answers to
+.Fa id
+as its id or its name.
+.It Bq Er EAGAIN
+The listen queue of the recipient is full.
+.It Bq Er EEXIST
+.Fa target
+matches more than one agent.
+.It Bq Er EINTR
+.Fn clm_peer_listen_next :
+a signal arrived.
+.It Bq Er EINVAL
+A required argument is
+.Dv NULL ,
+or the listener id is not valid.
+.It Bq Er EIO
+.Fn clm_peer_start
+could not listen on the socket, or the recipient stopped reading
+before the whole message was sent.
+.It Bq Er EMSGSIZE
+The text is too long.
+.It Bq Er ENOENT
+.Fa target
+matches no agent.
+.It Bq Er EPERM
+The recipient refused the message;
+.Fa err
+tells why.
+.It Bq Er EPIPE
+The recipient closed the connection without an answer.
+.It Bq Er EPROTO
+The recipient sent an answer that is not valid.
+.It Bq Er ETIMEDOUT
+The connection to the recipient did not complete in time, or
+.Fn clm_peer_listen_next
+got no message in time.
+.El
+.Sh SEE ALSO
+.Xr clm 1 ,
+.Xr clm_agent 3 ,
+.Xr clm_tool_add 3

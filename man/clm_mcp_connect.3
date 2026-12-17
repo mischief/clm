@@ -1,0 +1,198 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 17, 2026
+.Dt CLM_MCP_CONNECT 3
+.Os
+.Sh NAME
+.Nm clm_mcp_connect ,
+.Nm clm_mcp_client_free
+.Nd use the tools of an MCP server
+.Sh SYNOPSIS
+.In clm/mcp.h
+.Ft int
+.Fo clm_mcp_connect
+.Fa "struct clm_agent *agent"
+.Fa "struct uv_loop_s *loop"
+.Fa "const struct clm_mcp_server_cfg *server_cfg"
+.Fa "void (*on_ready)(int status, size_t tool_count, void *user)"
+.Fa "void *user"
+.Fa "void (*free_user)(void *user)"
+.Fa "struct clm_mcp_client **out"
+.Fc
+.Ft void
+.Fn clm_mcp_client_free "struct clm_mcp_client *client"
+.Sh DESCRIPTION
+An MCP client connects to one Model Context Protocol server.
+It registers each tool of the server on an agent.
+When the model calls one of these tools, the client sends
+.Qq tools/call
+to the server and completes the call with the answer.
+The client is in libclmuv and runs on a libuv loop.
+.Pp
+.Fa server_cfg
+describes the server:
+.Bd -literal -offset indent
+enum clm_mcp_transport {
+	CLM_MCP_STDIO,
+	CLM_MCP_HTTP,
+};
+
+struct clm_mcp_server_cfg {
+	const char *name;
+	enum clm_mcp_transport transport;
+	char *const *argv;    /* CLM_MCP_STDIO */
+	const char *url;      /* CLM_MCP_HTTP */
+	const char *api_key;  /* CLM_MCP_HTTP, or NULL */
+	uint64_t timeout_ms;  /* 0: 30000 */
+};
+.Ed
+.Pp
+.Va name
+is short and unique.
+Each tool is registered as
+.Qq mcp__ Ns Va name Ns __ Ns Ar tool .
+.Pp
+With
+.Dv CLM_MCP_STDIO ,
+the client starts
+.Va argv ,
+a
+.Dv NULL Ns -terminated
+vector.
+.Va argv[0]
+is found in
+.Ev PATH .
+The client sends JSON-RPC messages to the standard input of the server,
+one on each line, and reads the answers from its standard output.
+The standard error of the server is discarded.
+This transport sets SIGPIPE to
+.Dv SIG_IGN
+for the whole process.
+.Pp
+With
+.Dv CLM_MCP_HTTP ,
+the client sends each message as an HTTP POST to
+.Va url ,
+with
+.Va api_key
+as a bearer token.
+The client reads one JSON body for each request.
+It does not read server-sent events.
+.Pp
+.Va timeout_ms
+is the time limit for one tool call.
+.Fn clm_mcp_connect
+copies all of the strings in
+.Fa server_cfg .
+They need not stay valid after it returns.
+.Ss Connection
+.Fn clm_mcp_connect
+starts the transport and sends
+.Qq initialize ,
+then
+.Qq tools/list .
+It returns before the server answers, and it sets
+.Fa *out
+at once.
+When the tools are registered,
+.Fa on_ready
+gets status 0 and the number of tools.
+When the handshake fails,
+.Fa on_ready
+gets a negative
+.Va errno
+value and 0.
+.Fa on_ready
+can run again later: a stdio server that exits causes a call with a
+negative status, and its tools are removed.
+The client then starts the server again and calls
+.Fa on_ready
+when the new handshake ends.
+It can restart a server three times in quick succession.
+After that, it restarts the server at most once every 30 seconds.
+.Fa on_ready
+can be
+.Dv NULL .
+.Ss Ownership
+If
+.Fn clm_mcp_connect
+returns 0 and
+.Fa free_user
+is not
+.Dv NULL ,
+the client owns
+.Fa user .
+The client calls
+.Fa free_user
+once, when it is destroyed, after the last call to
+.Fa on_ready .
+If
+.Fn clm_mcp_connect
+fails, the caller keeps
+.Fa user .
+If
+.Fa free_user
+is
+.Dv NULL ,
+.Fa user
+must stay valid until
+.Fn clm_mcp_client_free
+is called.
+.Pp
+.Fn clm_mcp_client_free
+removes the tools of the client from the agent and fails each call that
+is in progress.
+It does these before it returns, so the caller can free the agent
+immediately after.
+No call to
+.Fa on_ready
+occurs after it starts.
+A stdio server gets SIGKILL.
+The client releases its memory on a later iteration of
+.Fa loop ,
+when the server process is collected.
+The caller does nothing more than run the loop, or exit.
+.Fn clm_mcp_client_free
+accepts
+.Dv NULL .
+.Ss Threads
+Call both functions on the thread that runs
+.Fa loop .
+.Fa loop
+must be the loop of the agent's host.
+.Sh RETURN VALUES
+.Fn clm_mcp_connect
+returns 0 when the connection started, or a negative
+.Va errno
+value when the transport did not start.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EINVAL
+.Fa agent ,
+.Fa loop ,
+.Fa server_cfg
+or
+.Va name
+is
+.Dv NULL ;
+or the transport is HTTP and
+.Va url
+is
+.Dv NULL ;
+or the transport is stdio and
+.Va argv
+is
+.Dv NULL
+or empty.
+.It Bq Er ENOMEM
+Out of memory.
+.El
+.Pp
+The stdio transport can also return the error from
+.Xr execvp 3 ,
+such as
+.Er ENOENT .
+.Sh SEE ALSO
+.Xr clm_agent 3 ,
+.Xr clm_host 3 ,
+.Xr clm_tool_add 3 ,
+.Xr clm-config 5

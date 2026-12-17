@@ -1,0 +1,140 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 17, 2026
+.Dt CLM_TOOLS_REGISTER_SHELL 3
+.Os
+.Sh NAME
+.Nm clm_tools_register_shell ,
+.Nm clm_tools_register_bg ,
+.Nm clm_tools_register_monitor
+.Nd register the shell command tools
+.Sh SYNOPSIS
+.In clm/host_uv.h
+.Ft int
+.Fn clm_tools_register_shell "struct clm_agent *agent"
+.Ft int
+.Fn clm_tools_register_bg "struct clm_agent *agent"
+.Ft int
+.Fn clm_tools_register_monitor "struct clm_agent *agent"
+.Sh DESCRIPTION
+These functions add tools that run shell commands to
+.Fa agent .
+They are in libclmuv, not in the core, because a child process needs
+libuv.
+Each function is independent of the others.
+A caller that wants all of the tools calls all three.
+.Pp
+The tools run each command as
+.Ev SHELL
+.Fl c Ar command ,
+or
+.Pa /bin/sh
+when
+.Ev SHELL
+is not set, in a process group of its own.
+The tools use the loop that
+.Fn clm_tool_invocation_loop
+returns.
+Thus the agent's host must come from
+.Fn clm_host_uv_new ,
+or must set
+.Va native_loop
+to a
+.Vt uv_loop_t * .
+To stop a command, the tools send SIGTERM to its process group, then
+SIGKILL after a grace period; see
+.Ev CLM_SHELL_KILL_GRACE_MS
+in
+.Xr clm 1 .
+.Ss shell_exec
+.Fn clm_tools_register_shell
+adds
+.Ic shell_exec .
+Its arguments are
+.Va command
+and an optional
+.Va stdin ,
+which is written to the command's standard input.
+The call ends when the command exits.
+The result is the standard output and standard error of the command.
+A nonzero exit status or a signal does not make the call fail: the
+result ends with a line that gives the status or the signal.
+The default timeout is 30 seconds.
+The model can change it for one call, because the tool has the
+.Dv CLM_TOOL_TIMEOUT_OVERRIDABLE
+flag; see
+.Xr clm_tool_add 3 .
+.Ss bg_exec
+.Fn clm_tools_register_bg
+adds
+.Ic bg_exec .
+Its arguments are
+.Va command
+and an optional
+.Va label .
+The call completes at once with a job id.
+When the command exits, the agent gets its output and exit status as a
+new message through
+.Fn clm_agent_notify .
+Of the output, the first 4 KiB and the last 12 KiB are kept.
+.Pp
+When the agent is freed, its jobs continue to run.
+Their results are then discarded.
+.Ss monitor_start, monitor_stop and monitor_list
+.Fn clm_tools_register_monitor
+adds three tools.
+.Ic monitor_start
+starts
+.Va command
+and completes at once with a monitor id.
+Each line that the command writes to standard output becomes a new
+message through
+.Fn clm_agent_notify ,
+while the command runs.
+Lines that arrive within 200 milliseconds become one message.
+Standard error is counted, not delivered.
+The optional
+.Va description
+labels each message.
+The optional
+.Va timeout_ms
+stops the monitor after that time.
+The default and the maximum are 1800000 (30 minutes).
+A monitor that sends more than 60 messages in one minute is stopped.
+When a monitor stops, the agent gets one more message that tells why.
+.Pp
+.Ic monitor_stop
+stops the monitor with the given
+.Va id .
+.Ic monitor_list
+lists the monitors that run.
+.Pp
+When the agent is freed, its monitors stop.
+.Ss Threads
+Call these functions on the thread that runs the loop.
+The jobs and the monitors are kept in one list for each process.
+Thus
+.Ic monitor_list
+and
+.Ic monitor_stop
+also see the monitors of the other agents in the same process.
+.Sh RETURN VALUES
+The functions return 0, or a negative
+.Va errno
+value from
+.Fn clm_tool_add .
+If
+.Fn clm_tools_register_monitor
+fails, the tools that it added before the failure stay registered.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EEXIST
+A tool of the same name is registered.
+.It Bq Er ENOMEM
+Out of memory.
+.El
+.Sh SEE ALSO
+.Xr clm 1 ,
+.Xr clm_agent 3 ,
+.Xr clm_host 3 ,
+.Xr clm_tool_add 3 ,
+.Xr clm-tool 5

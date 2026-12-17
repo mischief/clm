@@ -1,0 +1,494 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 17, 2026
+.Dt CLM_LUA_ENV_NEW 3
+.Os
+.Sh NAME
+.Nm clm_lua_env_new ,
+.Nm clm_lua_env_set_config_from ,
+.Nm clm_lua_env_set_config ,
+.Nm clm_lua_load_plugins ,
+.Nm clm_lua_load_plugin ,
+.Nm clm_lua_plugins ,
+.Nm clm_lua_commands ,
+.Nm clm_lua_command_run ,
+.Nm clm_lua_env_free ,
+.Nm clm_lua_cfg_load ,
+.Nm clm_lua_cfg_load_agent ,
+.Nm clm_lua_cfg_get_agent_name ,
+.Nm clm_lua_cfg_get_str ,
+.Nm clm_lua_cfg_get_int ,
+.Nm clm_lua_cfg_get_str_list ,
+.Nm clm_lua_cfg_free_str_list ,
+.Nm clm_lua_cfg_provider_str ,
+.Nm clm_lua_cfg_provider_int ,
+.Nm clm_lua_cfg_provider_model_str ,
+.Nm clm_lua_cfg_provider_model_int ,
+.Nm clm_lua_cfg_list_names ,
+.Nm clm_lua_cfg_tools_json ,
+.Nm clm_lua_cfg_mcp_servers_json ,
+.Nm clm_lua_cfg_free ,
+.Nm clm_lua_load_config
+.Nd Lua plugins and config.lua
+.Sh SYNOPSIS
+.In clm/lua_plugin.h
+.Ft int
+.Fn clm_lua_env_new "struct clm_agent *agent" "struct clm_lua_env **out"
+.Ft int
+.Fn clm_lua_env_set_config_from "struct clm_lua_env *env" "struct clm_lua_cfg *cfg"
+.Ft int
+.Fn clm_lua_env_set_config "struct clm_lua_env *env" "const char *tool_config_json"
+.Ft int
+.Fn clm_lua_load_plugins "struct clm_lua_env *env" "const char *dir"
+.Ft int
+.Fo clm_lua_load_plugin
+.Fa "struct clm_lua_env *env"
+.Fa "const char *dir"
+.Fa "const char *name"
+.Fc
+.Ft void
+.Fo clm_lua_plugins
+.Fa "struct clm_lua_env *env"
+.Fa "clm_lua_plugin_fn fn"
+.Fa "void *user"
+.Fc
+.Ft void
+.Fo clm_lua_commands
+.Fa "struct clm_lua_env *env"
+.Fa "clm_lua_command_fn fn"
+.Fa "void *user"
+.Fc
+.Ft int
+.Fo clm_lua_command_run
+.Fa "struct clm_lua_env *env"
+.Fa "const char *name"
+.Fa "const char *arg"
+.Fa "clm_lua_command_done_fn done"
+.Fa "void *user"
+.Fc
+.Ft void
+.Fn clm_lua_env_free "struct clm_lua_env *env"
+.Ft struct clm_lua_cfg *
+.Fn clm_lua_cfg_load "const char *path" "char **errmsg"
+.Ft int
+.Fo clm_lua_cfg_load_agent
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *agents_dir"
+.Fa "const char *agent_name"
+.Fc
+.Ft const char *
+.Fn clm_lua_cfg_get_agent_name "struct clm_lua_cfg *cfg"
+.Ft const char *
+.Fn clm_lua_cfg_get_str "struct clm_lua_cfg *cfg" "const char *key"
+.Ft int64_t
+.Fo clm_lua_cfg_get_int
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *key"
+.Fa "int64_t fallback"
+.Fc
+.Ft char **
+.Fn clm_lua_cfg_get_str_list "struct clm_lua_cfg *cfg" "const char *key"
+.Ft void
+.Fn clm_lua_cfg_free_str_list "char **list"
+.Ft const char *
+.Fo clm_lua_cfg_provider_str
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *provider_name"
+.Fa "const char *key"
+.Fc
+.Ft int64_t
+.Fo clm_lua_cfg_provider_int
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *provider_name"
+.Fa "const char *key"
+.Fa "int64_t fallback"
+.Fc
+.Ft const char *
+.Fo clm_lua_cfg_provider_model_str
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *provider_name"
+.Fa "const char *model_id"
+.Fa "const char *key"
+.Fc
+.Ft int64_t
+.Fo clm_lua_cfg_provider_model_int
+.Fa "struct clm_lua_cfg *cfg"
+.Fa "const char *provider_name"
+.Fa "const char *model_id"
+.Fa "const char *key"
+.Fa "int64_t fallback"
+.Fc
+.Ft char **
+.Fn clm_lua_cfg_list_names "struct clm_lua_cfg *cfg" "const char *table"
+.Ft char *
+.Fn clm_lua_cfg_tools_json "struct clm_lua_cfg *cfg"
+.Ft char *
+.Fn clm_lua_cfg_mcp_servers_json "struct clm_lua_cfg *cfg"
+.Ft void
+.Fn clm_lua_cfg_free "struct clm_lua_cfg *cfg"
+.Ft char *
+.Fn clm_lua_load_config "const char *path"
+.Sh DESCRIPTION
+libclmlua has two parts.
+A plugin environment loads Lua files that add tools, hooks and slash
+commands to an agent.
+A config state reads
+.Pa config.lua
+and answers queries about it.
+.Xr clm-tool 5
+describes the Lua API of a plugin, and
+.Xr clm-config 5
+describes
+.Pa config.lua .
+.Ss Plugins
+.Fn clm_lua_env_new
+makes an empty environment for
+.Fa agent
+and sets
+.Fa *out .
+.Pp
+.Fn clm_lua_env_set_config_from
+gives each plugin its section of the
+.Va tools
+table of
+.Fa cfg ,
+as
+.Va clm.config .
+An entry of the agent profile replaces the top-level entry of the same
+name.
+.Fn clm_lua_env_set_config
+does the same from a JSON object that maps plugin names to tables.
+Call one of them before the plugins load.
+A
+.Dv NULL
+.Fa cfg
+or
+.Fa tool_config_json
+does nothing.
+.Pp
+.Fn clm_lua_load_plugins
+loads each
+.Pa *.lua
+file in
+.Fa dir ,
+in name order.
+It does not load the files in
+.Fa dir Ns Pa /opt .
+Each plugin gets its own Lua state, with a sandbox, a memory limit of
+8 MiB and a time limit of 500 milliseconds for the load.
+A plugin that fails to load is skipped.
+A missing
+.Fa dir
+is not an error.
+.Pp
+.Fn clm_lua_load_plugin
+loads the one plugin
+.Fa dir Ns Pa /opt/ Ns Fa name Ns Pa .lua .
+.Fa name
+is a name, not a path.
+.Pp
+.Fn clm_lua_plugins
+calls
+.Fa fn
+with the path of each plugin, in load order:
+.Bd -literal -offset indent
+typedef void (*clm_lua_plugin_fn)(const char *path, void *user);
+.Ed
+.Pp
+.Fn clm_lua_commands
+calls
+.Fa fn
+for each slash command that a plugin added with
+.Fn clm.command_register ,
+in load order:
+.Bd -literal -offset indent
+typedef void (*clm_lua_command_fn)(const char *name,
+    const char *args, const char *help, const char *plugin,
+    void *user);
+.Ed
+.Pp
+.Fa plugin
+is the file name of the plugin, up to the first
+.Ql \&. .
+When two plugins add the same name, the first one keeps it.
+The strings are valid only during the call.
+Both functions accept a
+.Dv NULL
+.Fa env .
+.Pp
+.Fn clm_lua_command_run
+starts the command
+.Fa name
+with the text
+.Fa arg .
+When it returns 0,
+.Fa done
+is called once:
+.Bd -literal -offset indent
+typedef void (*clm_lua_command_done_fn)(int status,
+    const char *text, void *user);
+.Ed
+.Pp
+.Fa status
+is 0, and
+.Fa text
+is what the command returned, or
+.Dv NULL .
+Or
+.Fa status
+is
+.Er -EIO ,
+and
+.Fa text
+is the error.
+Or
+.Fa status
+is
+.Er -ETIMEDOUT ,
+or
+.Er -ECANCELED
+when the plugin unloads.
+.Fa text
+is valid only during the call.
+When the host has timers,
+.Fa done
+runs after
+.Fn clm_lua_command_run
+returns.
+.Pp
+.Fn clm_lua_env_free
+frees the Lua states and the environment.
+It removes the hooks and prompt parts that the plugins added.
+It does not remove their tools from the agent, and these tools then
+refer to freed memory.
+Thus free the agent next, and do not start a turn between the two
+calls.
+It accepts
+.Dv NULL .
+.Ss Configuration
+.Fn clm_lua_cfg_load
+runs the Lua file
+.Fa path
+and keeps its Lua state for queries.
+The file must return a table.
+It first runs
+.Pa secrets.lua
+from the same directory, if it exists, and makes its table
+.Va clm.secrets .
+A
+.Pa secrets.lua
+that is missing or fails gives an empty table.
+.Pp
+When
+.Fa path
+does not exist, the function returns
+.Dv NULL
+and sets
+.Fa *errmsg
+to
+.Dv NULL .
+When the file exists but fails, the function returns
+.Dv NULL
+and sets
+.Fa *errmsg
+to a message that the caller frees with
+.Xr free 3 .
+.Fa errmsg
+can be
+.Dv NULL .
+.Pp
+.Fn clm_lua_cfg_load_agent
+selects an agent profile.
+When
+.Fa agent_name
+is
+.Dv NULL ,
+it uses the
+.Va agent
+key of the configuration.
+It looks first in the
+.Va agents
+table, then runs
+.Fa agents_dir Ns Pa / Ns Ar name Ns Pa .lua .
+.Fn clm_lua_cfg_get_agent_name
+returns the name of the last profile selected, or
+.Dv NULL .
+.Pp
+.Fn clm_lua_cfg_get_str ,
+.Fn clm_lua_cfg_get_int
+and
+.Fn clm_lua_cfg_get_str_list
+read a key of the agent profile, then of the top level.
+.Fn clm_lua_cfg_get_str
+returns
+.Dv NULL
+when the key is not set or is not a string.
+.Fn clm_lua_cfg_get_int
+returns
+.Fa fallback
+when the key is not set or is not a number.
+.Fn clm_lua_cfg_get_str_list
+returns a
+.Dv NULL Ns -terminated
+copy of the string entries of an array, or
+.Dv NULL
+when there are none.
+Free it with
+.Fn clm_lua_cfg_free_str_list ,
+which accepts
+.Dv NULL .
+.Pp
+.Fn clm_lua_cfg_provider_str
+and
+.Fn clm_lua_cfg_provider_int
+read
+.Va providers[provider_name][key] .
+.Fn clm_lua_cfg_provider_model_str
+and
+.Fn clm_lua_cfg_provider_model_int
+read
+.Va providers[provider_name].models[model_id][key] .
+A model is always addressed by its provider and its id.
+The integer functions read a boolean as 1 or -1, and return
+.Fa fallback
+when the key is not set.
+.Pp
+.Fn clm_lua_cfg_list_names
+lists the names in
+.Fa table .
+With
+.Qq providers ,
+it lists the keys of the
+.Va providers
+table.
+With
+.Qq models ,
+it lists each model of each provider as
+.Qq Ar provider Ns / Ns Ar model-id .
+Other values list the keys of that top-level table.
+The order is not defined.
+The result is
+.Dv NULL Ns -terminated ;
+free it with
+.Fn clm_lua_cfg_free_str_list .
+.Pp
+.Fn clm_lua_cfg_tools_json
+returns the
+.Va tools
+tables of the top level and of the agent profile as one JSON object,
+for
+.Fn clm_lua_env_set_config .
+.Fn clm_lua_cfg_mcp_servers_json
+returns the
+.Va mcp_servers
+array as JSON; see
+.Xr clm_mcp_connect 3 .
+The caller frees both strings with
+.Xr free 3 .
+.Pp
+.Fn clm_lua_cfg_free
+frees
+.Fa cfg .
+It accepts
+.Dv NULL .
+.Fn clm_lua_load_config
+loads
+.Fa path ,
+returns the result of
+.Fn clm_lua_cfg_tools_json ,
+and frees the state.
+It is an older interface.
+.Ss Lifetimes
+The strings from
+.Fn clm_lua_cfg_get_str ,
+.Fn clm_lua_cfg_provider_str ,
+.Fn clm_lua_cfg_provider_model_str
+and
+.Fn clm_lua_cfg_get_agent_name
+belong to
+.Fa cfg .
+They are valid until
+.Fn clm_lua_cfg_free .
+The lists and the JSON strings belong to the caller.
+.Pp
+Only
+.Fn clm_lua_cfg_get_int ,
+.Fn clm_lua_cfg_get_agent_name
+and
+.Fn clm_lua_cfg_free
+accept a
+.Dv NULL
+.Fa cfg .
+.Ss Threads
+A plugin environment uses the host of its agent for timers and HTTP.
+Call its functions on the thread that runs the agent.
+A
+.Vt struct clm_lua_cfg
+is not safe for use by more than one thread at a time.
+.Sh RETURN VALUES
+.Fn clm_lua_env_new ,
+.Fn clm_lua_env_set_config_from ,
+.Fn clm_lua_env_set_config ,
+.Fn clm_lua_load_plugins ,
+.Fn clm_lua_load_plugin
+and
+.Fn clm_lua_command_run
+return 0, or a negative
+.Va errno
+value.
+.Pp
+.Fn clm_lua_cfg_load_agent
+returns 0, or -1 when the profile is not found or fails to run.
+.Pp
+.Fn clm_lua_cfg_load
+returns
+.Dv NULL
+on failure.
+.Fn clm_lua_cfg_tools_json ,
+.Fn clm_lua_cfg_mcp_servers_json
+and
+.Fn clm_lua_load_config
+return
+.Dv NULL
+when the table is not set.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EEXIST
+.Fn clm_lua_load_plugin :
+the plugin is loaded already.
+.It Bq Er EINVAL
+A required argument is
+.Dv NULL ;
+or
+.Fa tool_config_json
+is not a JSON object;
+or
+.Fn clm_lua_load_plugin
+got a
+.Fa name
+that is empty, starts with
+.Ql \&.
+or has a
+.Ql / ,
+or the plugin failed to load or run.
+.It Bq Er ENOENT
+.Fn clm_lua_load_plugin :
+the file does not exist.
+.Fn clm_lua_command_run :
+no plugin has the command.
+.It Bq Er ENOMEM
+Out of memory.
+.El
+.Pp
+.Fn clm_lua_load_plugins
+also returns the error from
+.Xr opendir 3
+when
+.Fa dir
+exists but cannot be read.
+.Sh SEE ALSO
+.Xr clm 1 ,
+.Xr clm_agent 3 ,
+.Xr clm_mcp_connect 3 ,
+.Xr clm_tool_add 3 ,
+.Xr clm-config 5 ,
+.Xr clm-tool 5

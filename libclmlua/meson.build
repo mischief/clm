@@ -18,6 +18,7 @@ if lua_dep.found()
     install: true,
   )
   install_headers('../include/clm/lua_plugin.h', subdir: 'clm')
+  clm_public_headers += files('../include/clm/lua_plugin.h')
   import('pkgconfig').generate(clm_lua_lib,
     name: 'clm-lua',
     description: 'Lua plugins and config.lua for clm',

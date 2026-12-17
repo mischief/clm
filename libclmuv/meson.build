@@ -120,8 +120,10 @@ clm_uv_lib = static_library('clmuv', clmuv_src,
   link_whole: clm_proc_lib,
   install: true,
 )
-install_headers('../include/clm/host_uv.h', '../include/clm/mcp.h',
-  '../include/clm/peer.h', subdir: 'clm')
+clm_uv_headers = files('../include/clm/host_uv.h', '../include/clm/mcp.h',
+  '../include/clm/peer.h')
+install_headers(clm_uv_headers, subdir: 'clm')
+clm_public_headers += clm_uv_headers
 import('pkgconfig').generate(clm_uv_lib,
   name: 'clm-uv',
   description: 'libuv and libcurl host, shell tools, MCP and peers for clm',

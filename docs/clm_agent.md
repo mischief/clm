@@ -809,6 +809,11 @@ was called while a turn was already in flight.
 # SEE ALSO
 
 [clm_host(3)](clm_host.md),
-[clm_tool_add(3)](clm_tool_add.md)
+[clm_lua_env_new(3)](clm_lua_env_new.md),
+[clm_mcp_connect(3)](clm_mcp_connect.md),
+[clm_peer_start(3)](clm_peer_start.md),
+[clm_session_open(3)](clm_session_open.md),
+[clm_tool_add(3)](clm_tool_add.md),
+[clm_tools_register_shell(3)](clm_tools_register_shell.md)
 
 clm - July 6, 2026

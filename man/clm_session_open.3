@@ -1,0 +1,366 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 17, 2026
+.Dt CLM_SESSION_OPEN 3
+.Os
+.Sh NAME
+.Nm clm_session_state_dir ,
+.Nm clm_session_create ,
+.Nm clm_session_create_id ,
+.Nm clm_session_open ,
+.Nm clm_session_append ,
+.Nm clm_session_log_model ,
+.Nm clm_session_rewrite ,
+.Nm clm_session_spool ,
+.Nm clm_session_id ,
+.Nm clm_session_is_empty ,
+.Nm clm_session_discard ,
+.Nm clm_session_free ,
+.Nm clm_session_load ,
+.Nm clm_session_list ,
+.Nm clm_session_list_free ,
+.Nm clm_session_gc
+.Nd save and resume conversations
+.Sh SYNOPSIS
+.In clm/session.h
+.Ft int
+.Fn clm_session_state_dir "char *buf" "size_t bufsz"
+.Ft int
+.Fo clm_session_create
+.Fa "const char *dir"
+.Fa "const char *model"
+.Fa "const char *provider_name"
+.Fa "const char *agent_name"
+.Fa "struct clm_session **out"
+.Fc
+.Ft int
+.Fo clm_session_create_id
+.Fa "const char *dir"
+.Fa "const char *id"
+.Fa "const char *model"
+.Fa "const char *provider_name"
+.Fa "const char *agent_name"
+.Fa "struct clm_session **out"
+.Fc
+.Ft int
+.Fo clm_session_open
+.Fa "const char *dir"
+.Fa "const char *id"
+.Fa "struct clm_session **out"
+.Fc
+.Ft int
+.Fo clm_session_append
+.Fa "struct clm_session *s"
+.Fa "const struct clm_message *m"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft int
+.Fo clm_session_log_model
+.Fa "struct clm_session *s"
+.Fa "const char *model"
+.Fa "const char *provider_name"
+.Fc
+.Ft int
+.Fo clm_session_rewrite
+.Fa "struct clm_session *s"
+.Fa "const struct clm_history *h"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft int
+.Fo clm_session_spool
+.Fa "struct clm_session *s"
+.Fa "const char *name"
+.Fa "const void *data"
+.Fa "size_t len"
+.Fa "char *path"
+.Fa "size_t pathsz"
+.Fc
+.Ft const char *
+.Fn clm_session_id "const struct clm_session *s"
+.Ft bool
+.Fn clm_session_is_empty "const struct clm_session *s"
+.Ft int
+.Fn clm_session_discard "struct clm_session *s"
+.Ft void
+.Fn clm_session_free "struct clm_session *s"
+.Ft int
+.Fo clm_session_load
+.Fa "const char *dir"
+.Fa "const char *id"
+.Fa "struct clm_history *hist"
+.Fa "cJSON **out_meta"
+.Fc
+.Ft int
+.Fo clm_session_list
+.Fa "const char *dir"
+.Fa "struct clm_session_info **out"
+.Fa "size_t *out_n"
+.Fc
+.Ft void
+.Fn clm_session_list_free "struct clm_session_info *infos" "size_t n"
+.Ft int
+.Fo clm_session_gc
+.Fa "const char *dir"
+.Fa "unsigned max_age_days"
+.Fa "size_t *removed"
+.Fc
+.Sh DESCRIPTION
+A session is a log of one conversation, so that a later run can resume
+it.
+The log is the file
+.Fa dir Ns Pa / Ns Ar id Ns Pa .jsonl ,
+with one JSON object on each line;
+.Xr clm-session 5
+describes the format.
+These functions are in libclmsession.
+.Pp
+Each function that takes
+.Fa dir
+uses the default directory when
+.Fa dir
+is
+.Dv NULL .
+.Fn clm_session_state_dir
+writes the default directory to
+.Fa buf
+and makes it, with its parents, mode 0700.
+The default is
+.Ev XDG_STATE_HOME Ns Pa /clm ,
+or
+.Ev HOME Ns Pa /.local/state/clm .
+A directory that the caller gives must exist.
+.Pp
+A session id has 1 to 64 of the characters
+.Sy 0-9 A-Z a-z
+and
+.Sy - .
+A function that gets an id outside that set returns
+.Er -EINVAL
+before it builds a path.
+.Ss Writing
+.Fn clm_session_create
+makes an id of the form
+.Ar YYYYMMDD-HHMMSS-xxxxxxxx ,
+creates the log with mode 0600, and writes the meta line.
+.Fa model ,
+.Fa provider_name
+and
+.Fa agent_name
+are recorded for listings.
+Each can be
+.Dv NULL .
+.Fn clm_session_create_id
+does the same with the id that the caller gives, for a frontend that
+keeps one session across restarts.
+.Pp
+.Fn clm_session_open
+opens a log that exists, to append to it.
+.Pp
+.Fn clm_session_append
+adds
+.Fa m
+as one line, with one
+.Xr write 2 .
+Thus a crash cannot damage the lines before it.
+.Fa cz
+is the compressor that
+.Fa m
+was stored with, or
+.Dv NULL .
+The log always holds the plain content.
+A system message becomes a prompt record.
+The function writes the prompt record only when the prompt is different
+from the last one.
+Images of the message go into the directory
+.Ar id Ns Pa .blobs .
+Call this function from the
+.Va on_message
+callback of the agent; see
+.Xr clm_agent 3 .
+.Pp
+.Fn clm_session_log_model
+records a model switch.
+The meta line keeps the first model.
+.Fn clm_session_load
+and
+.Fn clm_session_list
+report the last switch.
+.Fa model
+or
+.Fa provider_name
+can be
+.Dv NULL .
+.Pp
+An append-only log cannot show a compaction.
+After a compaction,
+.Fn clm_session_rewrite
+replaces the log with
+.Fa h .
+It keeps the meta line and the current model.
+It writes a temporary file and renames it over the log, so a crash
+leaves the old log or the new one.
+The old log stays as
+.Ar id Ns Pa .jsonl.bak
+until the next rewrite.
+.Pp
+.Fn clm_session_spool
+writes
+.Fa data
+to
+.Ar id Ns Pa .spool/ Ns Fa name Ns Pa .txt
+and writes that path to
+.Fa path .
+In
+.Fa name ,
+each byte that is not a letter, a digit or
+.Ql -
+becomes
+.Ql _ ,
+and only the first 128 bytes are used.
+A spool function given to
+.Fn clm_agent_set_spool
+can call it.
+The directory goes away with the log.
+.Pp
+.Fn clm_session_id
+returns the id of
+.Fa s ,
+valid until
+.Fa s
+is freed.
+.Pp
+.Fn clm_session_is_empty
+returns
+.Dv true
+until a user or an assistant message is appended.
+A session from
+.Fn clm_session_open
+is never empty.
+An empty session is not worth a resume: discard it at exit.
+.Pp
+.Fn clm_session_discard
+deletes the log, its backup, and its image and spool directories, then
+frees
+.Fa s .
+.Fn clm_session_free
+closes the log and frees
+.Fa s .
+It accepts
+.Dv NULL .
+.Ss Reading
+.Fn clm_session_load
+reads the messages of a log into
+.Fa hist .
+The caller initializes
+.Fa hist
+first, with
+.Fn clm_history_init ,
+and frees it after, also on failure, when it can hold part of the log.
+The function skips lines that it cannot parse, lines of an unknown
+type, and prompt records.
+When
+.Fa out_meta
+is not
+.Dv NULL ,
+it gets the meta object, with the model of the last switch, or
+.Dv NULL
+when the log has none.
+The caller frees it with
+.Fn cJSON_Delete .
+.Pp
+.Fn clm_session_list
+sets
+.Fa *out
+to an array of
+.Fa *out_n
+entries, the newest first:
+.Bd -literal -offset indent
+struct clm_session_info {
+	char *id;
+	char *model;
+	char *agent;
+	int64_t created;
+	char *first_user;  /* first user message, cut short */
+};
+.Ed
+.Pp
+Each string can be
+.Dv NULL .
+Free the array with
+.Fn clm_session_list_free .
+With no sessions,
+.Fa *out
+is
+.Dv NULL .
+A directory that does not exist gives an empty list.
+A log that cannot be read is left out.
+.Pp
+.Fn clm_session_gc
+deletes the logs and backups that were last written more than
+.Fa max_age_days
+days ago, and the image and spool directories of the logs it deleted.
+It also deletes temporary files of a rewrite that are older than one
+day.
+The age comes from the modification time, so a session that is in use
+stays.
+With
+.Fa max_age_days
+0, the function deletes nothing.
+When
+.Fa removed
+is not
+.Dv NULL ,
+it gets the number of files deleted.
+.Ss Threads
+A
+.Vt struct clm_session
+is not safe for use by more than one thread at a time.
+The functions do blocking file I/O.
+.Sh RETURN VALUES
+The functions that return
+.Vt int
+return 0, or a negative
+.Va errno
+value.
+.Fn clm_session_id
+returns
+.Dv NULL
+for a
+.Dv NULL
+session, and
+.Fn clm_session_is_empty
+returns
+.Dv true
+for it.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EEXIST
+.Fn clm_session_create_id :
+the session exists.
+.It Bq Er EINVAL
+An id is not valid, or a required argument is
+.Dv NULL .
+.It Bq Er EIO
+A write was short, or
+.Fn clm_session_rewrite
+could not read the meta line.
+.It Bq Er ENAMETOOLONG
+A path does not fit in its buffer.
+.It Bq Er ENOENT
+The session does not exist, or
+.Ev HOME
+is not set when the default directory is needed.
+.It Bq Er ENOMEM
+Out of memory.
+.It Bq Er EPROTONOSUPPORT
+.Fn clm_session_load :
+the log has a newer format version than the library knows.
+.El
+.Pp
+The functions also return errors from the file system calls that they
+make, such as
+.Er EACCES .
+.Sh SEE ALSO
+.Xr clm 1 ,
+.Xr clm_agent 3 ,
+.Xr clm_history_init 3 ,
+.Xr clm-session 5

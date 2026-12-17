@@ -336,6 +336,9 @@ Out of memory.
 # SEE ALSO
 
 [clm_agent(3)](clm_agent.md),
+[clm_lua_env_new(3)](clm_lua_env_new.md),
+[clm_mcp_connect(3)](clm_mcp_connect.md),
+[clm_tools_register_shell(3)](clm_tools_register_shell.md),
 [clm-tool(5)](clm-tool.md)
 
 clm - December 16, 2026

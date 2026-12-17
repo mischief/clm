@@ -185,6 +185,9 @@ It does not run or close
 *loop*.
 **clm\_host\_uv\_free**()
 frees it; free the agents that use it first.
+&lt;*clm/host\_uv.h*>
+also declares the shell command tools; see
+[clm_tools_register_shell(3)](clm_tools_register_shell.md).
 
 # RETURN VALUES
 
@@ -197,6 +200,8 @@ value.
 
 [clm(1)](clm.md),
 [clm_agent(3)](clm_agent.md),
-[clm_tool_add(3)](clm_tool_add.md)
+[clm_mcp_connect(3)](clm_mcp_connect.md),
+[clm_tool_add(3)](clm_tool_add.md),
+[clm_tools_register_shell(3)](clm_tools_register_shell.md)
 
 clm - December 16, 2026
