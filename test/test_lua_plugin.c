@@ -966,7 +966,8 @@ proc_http_post(void *ctx, const struct clm_http_req *req,
 	*out = NULL;
 	if (n > sizeof(ph->bodies) - ph->len - 1)
 		n = sizeof(ph->bodies) - ph->len - 1;
-	memcpy(ph->bodies + ph->len, req->body, n);
+	if (n > 0)
+		memcpy(ph->bodies + ph->len, req->body, n);
 	ph->len += n;
 	ph->bodies[ph->len] = '\0';
 	resp.body = strdup("{}");
