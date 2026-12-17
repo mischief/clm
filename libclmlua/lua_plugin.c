@@ -362,6 +362,23 @@ clock_ns(void)
 	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
+/* The limit on one event callback: CLM_LUA_CALLBACK_TIMEOUT_MS if set,
+ * else the default. Tests set it low to cross it quickly. */
+static uint64_t
+callback_timeout_ms(void)
+{
+	const char *e = getenv("CLM_LUA_CALLBACK_TIMEOUT_MS");
+	char *end;
+	unsigned long long v;
+
+	if (e == NULL)
+		return CLM_LUA_CALLBACK_TIMEOUT_MS;
+	v = strtoull(e, &end, 10);
+	if (end == e || *end != '\0' || v == 0)
+		return CLM_LUA_CALLBACK_TIMEOUT_MS;
+	return (uint64_t)v;
+}
+
 /*
  * lua_sethook count callback. Fires every CLM_LUA_HOOK_INTERVAL bytecode
  * instructions. Checks if the plugin's wall-clock deadline has been exceeded
@@ -458,8 +475,7 @@ clm_lua_plugin_callback(struct clm_lua_plugin *plugin,
 	 * two pushes cannot raise outside the protected call. */
 	lua_pushcfunction(L, lua_callback_trampoline);
 	lua_pushlightuserdata(L, &c);
-	plugin->deadline_ns =
-	    clock_ns() + CLM_LUA_CALLBACK_TIMEOUT_MS * 1000000ULL;
+	plugin->deadline_ns = clock_ns() + callback_timeout_ms() * 1000000ULL;
 	lua_sethook(L, lua_exec_hook, LUA_MASKCOUNT, CLM_LUA_HOOK_INTERVAL);
 	rc = lua_pcall(L, 1, 0, 0);
 	plugin->deadline_ns = 0;
