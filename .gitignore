@@ -10,3 +10,5 @@ __pycache__/
 *.chat
 *.md
 
+# The generated man page mirrors are tracked.
+!/docs/*.md

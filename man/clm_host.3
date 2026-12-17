@@ -1,0 +1,186 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 16, 2026
+.Dt CLM_HOST 3
+.Os
+.Sh NAME
+.Nm clm_host ,
+.Nm clm_host_uv_new ,
+.Nm clm_host_uv_free
+.Nd platform services for a clm agent
+.Sh SYNOPSIS
+.In clm/host.h
+.In clm/host_uv.h
+.Ft int
+.Fn clm_host_uv_new "uv_loop_t *loop" "struct clm_host **out"
+.Ft void
+.Fn clm_host_uv_free "struct clm_host *host"
+.Sh DESCRIPTION
+The agent core does no I/O of its own.
+It reaches the network, timers and child processes through a
+.Vt struct clm_host ,
+which the embedder passes to
+.Fn clm_agent_new .
+The agent makes one request at a time and never waits on a file
+descriptor, so the interface is small:
+.Bd -literal -offset indent
+struct clm_host {
+	int (*http_post)(void *ctx, const struct clm_http_req *req,
+	    clm_http_success_cb success, clm_http_error_cb error,
+	    clm_http_data_cb data, void *user,
+	    struct clm_http_call **out);
+	void (*http_cancel)(struct clm_http_call *call);
+	int (*timer_set)(void *ctx, uint64_t ms, clm_timer_cb cb,
+	    void *arg, struct clm_timer **out);
+	void (*timer_cancel)(struct clm_timer *timer);
+	void *ctx;
+	void *native_loop;
+	int (*proc_spawn)(void *ctx, const struct clm_proc_req *req,
+	    clm_proc_data_cb data, clm_proc_exit_cb exit, void *user,
+	    struct clm_proc **out);
+	void (*proc_kill)(struct clm_proc *proc, int signal);
+	void (*proc_detach)(struct clm_proc *proc);
+};
+.Ed
+.Pp
+.Va ctx
+is passed to
+.Va http_post ,
+.Va timer_set
+and
+.Va proc_spawn .
+.Va native_loop
+is the host's event loop, such as a
+.Vt uv_loop_t * ,
+for tools that need it, or
+.Dv NULL ;
+see
+.Fn clm_tool_invocation_loop
+in
+.Xr clm_tool_add 3 .
+.Ss HTTP
+.Va http_post
+starts the request
+.Fa req :
+.Bd -literal -offset indent
+struct clm_http_req {
+	const char *url;
+	const char *api_key;       /* Bearer auth; NULL or "" for none */
+	const char *body;          /* NULL: GET, else POST */
+	const char *const *headers; /* NULL-terminated, or NULL */
+	const char *client_suffix; /* User-Agent "(tool: x)" tag */
+	size_t body_len;           /* 0: strlen(body) */
+};
+.Ed
+.Pp
+.Va headers
+are
+.Qq Name: Value
+strings sent besides the defaults; a
+.Qq Content-Type
+among them replaces
+.Qq application/json .
+.Pp
+A negative return means the request did not start, and no callback
+runs.
+Otherwise exactly one of
+.Fa success
+and
+.Fa error
+runs, before
+.Va http_post
+returns or later.
+.Fa success
+gets a
+.Vt struct clm_http_response
+with the status code and body.
+The structure may be on the host's stack, but
+.Va body
+and
+.Va error_msg
+must come from
+.Xr malloc 3 :
+the core frees them.
+.Fa error
+gets a negative
+.Va errno
+value and a message.
+.Pp
+.Fa data ,
+when not
+.Dv NULL ,
+gets the body of a 2xx response in pieces as it arrives, and
+.Fa success
+then gets a
+.Dv NULL
+body.
+.Pp
+.Va *out
+is set only when the request is still running after
+.Va http_post
+returns.
+.Va http_cancel
+stops such a request; its
+.Fa error
+callback then runs with
+.Er -ECANCELED .
+.Ss Timers
+.Va timer_set
+calls
+.Fa cb Ns Pq Fa arg
+once, after
+.Fa ms
+milliseconds, and sets
+.Va *out
+to a handle for
+.Va timer_cancel ,
+which stops and frees a timer that has not fired.
+A host without timers leaves
+.Va timer_set
+.Dv NULL ;
+the agent then has no tool timeouts and no rate-limit waits.
+.Ss Processes
+.Va proc_spawn
+is optional; a host that cannot run programs leaves it
+.Dv NULL .
+It starts
+.Fa req->argv ,
+found in
+.Ev PATH ,
+in a session and process group of its own.
+.Fa req->stdin_data ,
+when not
+.Dv NULL ,
+is written to its standard input.
+.Fa data
+gets the output, with
+.Fa fd
+1 or 2.
+.Fa exit
+runs once, after the child exits and its output ends, with the exit
+status, or -1 and the signal that killed it.
+.Va proc_kill
+signals the child's process group until
+.Fa exit
+runs.
+.Va proc_detach
+gives the handle back early: no more callbacks run, and the host stops
+the child with SIGTERM, then SIGKILL after a grace period.
+.Ss The desktop host
+.Fn clm_host_uv_new
+returns a host in
+.Fa out
+that does HTTP with libcurl and timers and processes with libuv, on
+.Fa loop .
+It does not run or close
+.Fa loop .
+.Fn clm_host_uv_free
+frees it; free the agents that use it first.
+.Sh RETURN VALUES
+.Fn clm_host_uv_new
+returns 0, or a negative
+.Va errno
+value.
+.Sh SEE ALSO
+.Xr clm 1 ,
+.Xr clm_agent 3 ,
+.Xr clm_tool_add 3

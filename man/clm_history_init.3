@@ -1,0 +1,268 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 16, 2026
+.Dt CLM_HISTORY_INIT 3
+.Os
+.Sh NAME
+.Nm clm_history_init ,
+.Nm clm_history_free ,
+.Nm clm_history_add_system ,
+.Nm clm_history_add_user ,
+.Nm clm_history_add_assistant_text ,
+.Nm clm_history_add_assistant_tool_calls ,
+.Nm clm_history_add_tool_result ,
+.Nm clm_message_add_tool_call ,
+.Nm clm_message_add_attachment ,
+.Nm clm_history_supersede_tool ,
+.Nm clm_history_repair_dangling_tool_calls ,
+.Nm clm_history_drop_recent_attachments ,
+.Nm clm_history_compact ,
+.Nm clm_history_compact_within ,
+.Nm clm_history_to_json ,
+.Nm clm_tool_result_free
+.Nd build and change a conversation history
+.Sh SYNOPSIS
+.In clm/history.h
+.Ft void
+.Fn clm_history_init "struct clm_history *h"
+.Ft void
+.Fn clm_history_free "struct clm_history *h"
+.Ft struct clm_message *
+.Fo clm_history_add_system
+.Fa "struct clm_history *h"
+.Fa "const char *content"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft struct clm_message *
+.Fo clm_history_add_user
+.Fa "struct clm_history *h"
+.Fa "const char *content"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft struct clm_message *
+.Fo clm_history_add_assistant_text
+.Fa "struct clm_history *h"
+.Fa "const char *content"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft struct clm_message *
+.Fn clm_history_add_assistant_tool_calls "struct clm_history *h"
+.Ft struct clm_message *
+.Fo clm_history_add_tool_result
+.Fa "struct clm_history *h"
+.Fa "const char *tool_call_id"
+.Fa "const char *tool_name"
+.Fa "const char *content"
+.Fa "size_t content_len"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft struct clm_tool_call *
+.Fo clm_message_add_tool_call
+.Fa "struct clm_message *m"
+.Fa "const char *id"
+.Fa "const char *name"
+.Fa "const char *args"
+.Fc
+.Ft int
+.Fo clm_message_add_attachment
+.Fa "struct clm_message *m"
+.Fa "const char *media_type"
+.Fa "const uint8_t *data"
+.Fa "size_t len"
+.Fc
+.Ft int
+.Fo clm_history_supersede_tool
+.Fa "struct clm_history *h"
+.Fa "const char *tool_name"
+.Fa "const char *stub"
+.Fc
+.Ft int
+.Fn clm_history_repair_dangling_tool_calls "struct clm_history *h"
+.Ft int
+.Fn clm_history_drop_recent_attachments "struct clm_history *h"
+.Ft int
+.Fo clm_history_compact
+.Fa "struct clm_history *h"
+.Fa "const char *summary"
+.Fa "size_t keep_recent"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft int
+.Fo clm_history_compact_within
+.Fa "struct clm_history *h"
+.Fa "const char *summary"
+.Fa "size_t keep_bytes"
+.Fa "size_t keep_min_turns"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft cJSON *
+.Fo clm_history_to_json
+.Fa "const struct clm_history *h"
+.Fa "const struct clm_compressor *cz"
+.Fc
+.Ft void
+.Fn clm_tool_result_free "struct clm_tool_result *r"
+.Sh DESCRIPTION
+A
+.Vt struct clm_history
+is a
+.Xr queue 3
+TAILQ of
+.Vt struct clm_message .
+Each message has a
+.Va role ,
+.Dv CLM_ROLE_SYSTEM , USER , ASSISTANT
+or
+.Dv TOOL ,
+and
+.Va content .
+An assistant message may hold a list of
+.Va tool_calls ,
+each with an
+.Va id ,
+a
+.Va name
+and its JSON
+.Va args .
+A tool message holds the
+.Va tool_call_id
+of the call it answers.
+A stored message is at most 64 KiB less one byte; longer content is cut
+at a character boundary.
+An agent keeps its own history; see
+.Fn clm_agent_get_history
+in
+.Xr clm_agent 3 .
+.Pp
+.Fn clm_history_init
+makes
+.Fa h
+empty.
+.Fn clm_history_free
+frees every message in it.
+.Pp
+.Fn clm_history_add_system ,
+.Fn clm_history_add_user
+and
+.Fn clm_history_add_assistant_text
+append a message with a copy of
+.Fa content .
+.Fn clm_history_add_assistant_tool_calls
+appends an empty assistant message, and
+.Fn clm_message_add_tool_call
+adds a call to it.
+.Fn clm_history_add_tool_result
+appends the result of the call
+.Fa tool_call_id .
+Its
+.Fa content
+is
+.Fa content_len
+bytes and may hold NUL bytes.
+.Fa tool_name
+may be
+.Dv NULL ;
+it is kept only for
+.Fn clm_history_supersede_tool .
+.Pp
+.Fn clm_message_add_attachment
+adds a copy of an image or audio file to
+.Fa m .
+A request sends an image as an OpenAI
+.Qq image_url
+part with a data URL, and audio as an
+.Qq input_audio
+part; each provider converts them.
+.Pp
+Each adder takes an optional compressor
+.Fa cz
+(see
+.In clm/compress.h ) .
+Content at least
+.Va cz->min_len
+bytes long is stored compressed when that makes it smaller.
+Pass
+.Dv NULL
+to store content as it is.
+.Ss Changing a history
+.Fn clm_history_supersede_tool
+replaces the content of every earlier result of
+.Fa tool_name ,
+before the latest tool batch, with
+.Fa stub .
+Each call keeps its result, so the history stays valid, and results
+replaced before keep their bytes, so a cached prompt prefix stays valid.
+.Pp
+.Fn clm_history_repair_dangling_tool_calls
+adds a
+.Qq [tool result missing: ...]
+result after each tool call that has none.
+A history saved in the middle of a tool batch needs this before a
+provider sees it, since every provider rejects a call without a result.
+.Pp
+.Fn clm_history_drop_recent_attachments
+removes the images and audio of every message after the last assistant
+message: media no reply has accepted yet.
+A note takes the place of each one.
+.Pp
+.Fn clm_history_compact
+replaces old turns with one message holding
+.Fa summary .
+It keeps the leading system messages and the last
+.Fa keep_recent
+user turns.
+It cuts only between turns, so a call is never split from its result.
+A history with one user turn is cut between tool exchanges instead, and
+keeps its first user message.
+.Fn clm_history_compact_within
+does the same, but keeps the newest turns and exchanges that fit in
+.Fa keep_bytes ,
+at least
+.Fa keep_min_turns
+of them and never more than half the history.
+.Pp
+.Fn clm_history_to_json
+returns the history as a cJSON array for the
+.Qq messages
+field of a chat completions request.
+The array borrows the history's strings, so it must not outlive
+.Fa h .
+.Fa cz
+must be the compressor that stored any compressed messages, or
+.Dv NULL .
+.Pp
+.Fn clm_tool_result_free
+frees
+.Fa r
+and its strings.
+.Sh RETURN VALUES
+The adders return the new message or call, or
+.Dv NULL
+when memory runs out.
+.Fn clm_message_add_attachment
+returns 0 or
+.Er -ENOMEM .
+.Fn clm_history_supersede_tool ,
+.Fn clm_history_repair_dangling_tool_calls
+and
+.Fn clm_history_drop_recent_attachments
+return how many messages they changed or added, or a negative
+.Va errno
+value.
+.Fn clm_history_compact
+and
+.Fn clm_history_compact_within
+return how many messages they folded into the summary.
+0 means the history is unchanged, which a caller must not treat as
+progress.
+They return a negative
+.Va errno
+value when memory runs out.
+.Fn clm_history_to_json
+returns
+.Dv NULL
+on failure; the caller frees the array with
+.Fn cJSON_Delete .
+.Sh SEE ALSO
+.Xr clm_agent 3 ,
+.Xr queue 3 ,
+.Xr clm-session 5

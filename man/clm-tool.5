@@ -490,12 +490,20 @@ ask or deny, with the last request of the user as context.
 .Bd -literal -offset indent
 local text = json.encode(value)
 local value, err = json.decode(text)
+local list = json.array({})
 .Ed
 .Pp
 A global
 .Va json
-table over
-.Xr json-c 3 .
+table over cJSON.
+.Va json.encode
+writes a non-empty sequence as an array and any other table as an
+object.
+.Fn json.array t
+marks
+.Va t
+so it is written as an array even when empty, and returns
+.Va t .
 .Va json.null
 is a sentinel light userdata value representing JSON
 .Li null ,
@@ -521,6 +529,36 @@ entry sees
 .Va clm.config
 as an empty table, not
 .Dv nil .
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev CLM_DEBUG_LOG
+Where
+.Fn ctx:log
+lines go; see
+.Xr clm 1 .
+.It Ev CLM_LUA_CALLBACK_TIMEOUT_MS
+The time limit on one event callback or turn hook, in milliseconds.
+The default is 2000.
+.It Ev CLM_SCRATCH
+The session's scratch directory, in the environment of every command
+that
+.Ic shell_exec
+or
+.Fn clm.exec
+runs.
+.It Ev CLM_SHELL_KILL_GRACE_MS
+The time between the SIGTERM and the SIGKILL that stop a cancelled or
+timed-out command, in milliseconds.
+The default is 5000.
+.It Ev SHELL
+The shell that runs
+.Ic shell_exec
+and
+.Fn clm.exec
+commands.
+The default is
+.Pa /bin/sh .
+.El
 .Sh EXAMPLES
 .Bd -literal -offset indent
 -- ~/.config/clm/plugins/hello.lua
@@ -541,5 +579,6 @@ clm.tool_register("hello", {
 .Sh SEE ALSO
 .Xr clm 1 ,
 .Xr clm_agent 3 ,
+.Xr clm_tool_add 3 ,
 .Xr clm-config 5 ,
 .Xr clm-session 5

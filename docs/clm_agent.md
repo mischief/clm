@@ -10,6 +10,17 @@ CLM\_AGENT(3) - Library Functions Manual
 **clm\_agent\_compact**,
 **clm\_agent\_check\_connection**,
 **clm\_agent\_set\_provider**,
+**clm\_agent\_get\_base\_url**,
+**clm\_agent\_get\_api\_key**,
+**clm\_agent\_get\_provider**,
+**clm\_provider\_build\_url**,
+**clm\_agent\_list\_models**,
+**clm\_agent\_probe\_models**,
+**clm\_agent\_notify**,
+**clm\_agent\_set\_response\_schema**,
+**clm\_agent\_set\_system\_prompt\_suffix**,
+**clm\_agent\_set\_compressor**,
+**clm\_agent\_take\_history\_edited**,
 **clm\_agent\_set\_effort**,
 **clm\_agent\_get\_effort**,
 **clm\_agent\_set\_compact\_effort**,
@@ -66,6 +77,51 @@ CLM\_AGENT(3) - Library Functions Manual
 
 *int*  
 **clm\_agent\_set\_provider**(*struct clm\_agent \*agent*, *const struct clm\_cfg \*cfg*);
+
+*const char \*&zwnj;*  
+**clm\_agent\_get\_base\_url**(*struct clm\_agent \*agent*);
+
+*const char \*&zwnj;*  
+**clm\_agent\_get\_api\_key**(*struct clm\_agent \*agent*);
+
+*enum clm\_provider*  
+**clm\_agent\_get\_provider**(*struct clm\_agent \*agent*);
+
+*void*  
+**clm\_provider\_build\_url**(*char \*buf*,
+*size\_t bufsz*,
+*const char \*base\_url*,
+*enum clm\_provider provider*);
+
+*int*  
+**clm\_agent\_list\_models**(*struct clm\_agent \*agent*,
+*void (\*on\_models)(char \*\*ids, void \*user)*,
+*void (\*on\_error)(const char \*msg, void \*user)*,
+*void \*user*);
+
+*int*  
+**clm\_agent\_probe\_models**(*struct clm\_agent \*agent*,
+*const char \*base\_url*,
+*enum clm\_provider provider*,
+*const char \*api\_key*,
+*void (\*on\_models)(char \*\*ids, void \*user)*,
+*void (\*on\_error)(const char \*msg, void \*user)*,
+*void \*user*);
+
+*int*  
+**clm\_agent\_notify**(*struct clm\_agent \*agent*, *const char \*text*);
+
+*int*  
+**clm\_agent\_set\_response\_schema**(*struct clm\_agent \*agent*, *const char \*schema*);
+
+*int*  
+**clm\_agent\_set\_system\_prompt\_suffix**(*struct clm\_agent \*agent*, *const char \*suffix*);
+
+*void*  
+**clm\_agent\_set\_compressor**(*struct clm\_agent \*agent*, *const struct clm\_compressor \*cz*);
+
+*bool*  
+**clm\_agent\_take\_history\_edited**(*struct clm\_agent \*agent*);
 
 *int*  
 **clm\_agent\_set\_effort**(*struct clm\_agent \*agent*, *const char \*effort*);
@@ -174,7 +230,7 @@ registry, and conversation history, all driven asynchronously through a
 caller-supplied
 *struct clm\_host*
 (transport and timers; see
-clm\_host(3)).
+[clm_host(3)](clm_host.md)).
 
 **clm\_agent\_new**()
 creates an agent bound to
@@ -323,6 +379,108 @@ and
 of 0 leave the library default in place, same as at
 **clm\_agent\_new**()
 time.
+
+**clm\_agent\_get\_base\_url**(),
+**clm\_agent\_get\_api\_key**()
+and
+**clm\_agent\_get\_provider**()
+return the active connection.
+The strings belong to the agent and stay valid until the next
+**clm\_agent\_set\_provider**()
+or
+**clm\_agent\_free**().
+They may be passed back to
+**clm\_agent\_set\_provider**()
+to change only the model.
+
+**clm\_provider\_build\_url**()
+writes the request URL for
+*provider*
+into
+*buf*:
+*base\_url*
+without trailing slashes, then
+'/'
+and the provider's endpoint path.
+It truncates, as
+snprintf(3)
+does, when
+*buf*
+is too small.
+
+**clm\_agent\_list\_models**()
+fetches the model catalog of the active connection with a GET of its
+*/models*
+URL.
+**clm\_agent\_probe\_models**()
+does the same for another
+*base\_url*,
+*provider*
+and
+*api\_key*,
+which are used only during the call.
+Exactly one callback runs, once, from the event loop:
+*on\_models*
+with a
+`NULL`-terminated
+array of model ids, valid only during the call, or
+*on\_error*
+with the reason: the server cannot be reached, it answers with an
+error status, or the body has no
+`{"data":[{"id":...}]}`.
+
+**clm\_agent\_notify**()
+delivers
+*text*
+from outside a turn, for example from a background job.
+When the agent is idle, it is the same as
+**clm\_agent\_submit**().
+During a turn,
+*text*
+goes into the history as a user message before the turn's next request,
+or starts a new turn if the turn ends first.
+Notifications that arrive together are joined into one message.
+
+**clm\_agent\_set\_response\_schema**()
+holds every reply to the JSON Schema
+*schema*,
+a JSON string, until it is changed;
+`NULL`
+clears it.
+It is sent as
+*response\_format*
+to OpenAI and as
+*output\_config.format*
+to Anthropic.
+
+**clm\_agent\_set\_system\_prompt\_suffix**()
+replaces the host facts that
+*cfg-&gt;system\_prompt\_suffix*
+set, or removes them when
+*suffix*
+is
+`NULL`.
+The next turn sends them in a context update.
+
+**clm\_agent\_set\_compressor**()
+installs a compressor for history content (see
+&lt;*clm/compress.h*>),
+for embedders short of memory.
+*cz*
+is not copied and must outlive the agent.
+Install it before the first turn: content stored under one compressor
+cannot be read with another.
+
+**clm\_agent\_take\_history\_edited**()
+returns
+`true`,
+once, when the agent changed earlier messages in place.
+This happens when a server refuses a request and the agent drops the
+media added since the last reply.
+*on\_message*
+does not report it, so a frontend that keeps a session log rewrites it
+from
+**clm\_agent\_get\_history**().
 
 **clm\_provider\_from\_str**()
 maps a
@@ -583,6 +741,11 @@ the final reply of the model or
 **clm\_agent\_compact**(),
 **clm\_agent\_check\_connection**(),
 **clm\_agent\_set\_provider**(),
+**clm\_agent\_list\_models**(),
+**clm\_agent\_probe\_models**(),
+**clm\_agent\_notify**(),
+**clm\_agent\_set\_response\_schema**(),
+**clm\_agent\_set\_system\_prompt\_suffix**(),
 the hook add and remove functions, and
 **clm\_tool\_gate\_respond**()
 return 0 on success, or a negative
@@ -645,7 +808,7 @@ was called while a turn was already in flight.
 
 # SEE ALSO
 
-clm\_host(3),
-clm\_tool\_add(3)
+[clm_host(3)](clm_host.md),
+[clm_tool_add(3)](clm_tool_add.md)
 
 clm - July 6, 2026

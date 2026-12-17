@@ -15,8 +15,13 @@ fi
 TMPD=$(mktemp -d)
 trap 'rm -rf "$TMPD"' EXIT
 
+# Exported for the other clm libraries, but declared only in internal
+# headers (clm/log.h, clm/internal.h): not public API.
+INTERNAL='^(clm_debug|clm_rl_retry_delay_ms)$'
+
 nm -D --defined-only "$LIBSO" | awk '/( T | D | B )/{print $3}' \
-	| grep '^clm_' | sed 's/@@.*//' | sort -u > "$TMPD/exported.txt"
+	| grep '^clm_' | sed 's/@@.*//' | grep -Ev "$INTERNAL" \
+	| sort -u > "$TMPD/exported.txt"
 
 grep -h '\.\(Fn\|Fo\) ' "$MANDIR"/*.3 2>/dev/null \
 	| awk '{print $2}' | sort -u > "$TMPD/documented.txt"

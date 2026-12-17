@@ -3,6 +3,9 @@ mandoc = find_program('mandoc', required: false)
 install_man(files(
   'clm.1',
   'clm_agent.3',
+  'clm_history_init.3',
+  'clm_host.3',
+  'clm_tool_add.3',
   'clm-config.5',
   'clm-session.5',
   'clm-tool.5',

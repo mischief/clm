@@ -1,0 +1,308 @@
+.\" SPDX-License-Identifier: ISC
+.Dd December 16, 2026
+.Dt CLM_TOOL_ADD 3
+.Os
+.Sh NAME
+.Nm clm_tool_add ,
+.Nm clm_tool_remove ,
+.Nm clm_tool_invocation_name ,
+.Nm clm_tool_invocation_args ,
+.Nm clm_tool_invocation_loop ,
+.Nm clm_tool_invocation_output_cap ,
+.Nm clm_tool_invocation_timeout_ms ,
+.Nm clm_tool_invocation_set_cancel ,
+.Nm clm_tool_complete ,
+.Nm clm_tool_complete_buf ,
+.Nm clm_tool_complete_image ,
+.Nm clm_tool_complete_image_base64 ,
+.Nm clm_tool_complete_audio ,
+.Nm clm_tool_complete_audio_base64 ,
+.Nm clm_tool_fail ,
+.Nm clm_tool_permission_respond ,
+.Nm clm_permission_req_name ,
+.Nm clm_permission_req_args ,
+.Nm clm_permission_req_schema
+.Nd register tools and answer their calls
+.Sh SYNOPSIS
+.In clm/clm.h
+.Ft int
+.Fn clm_tool_add "struct clm_agent *agent" "const struct clm_tool_def *def"
+.Ft int
+.Fn clm_tool_remove "struct clm_agent *agent" "const char *name"
+.Ft const char *
+.Fn clm_tool_invocation_name "const struct clm_tool_invocation *inv"
+.Ft const char *
+.Fn clm_tool_invocation_args "const struct clm_tool_invocation *inv"
+.Ft void *
+.Fn clm_tool_invocation_loop "const struct clm_tool_invocation *inv"
+.Ft size_t
+.Fn clm_tool_invocation_output_cap "const struct clm_tool_invocation *inv"
+.Ft uint64_t
+.Fn clm_tool_invocation_timeout_ms "const struct clm_tool_invocation *inv"
+.Ft void
+.Fo clm_tool_invocation_set_cancel
+.Fa "struct clm_tool_invocation *inv"
+.Fa "void (*cancel)(struct clm_tool_invocation *inv, void *user)"
+.Fa "void *user"
+.Fc
+.Ft void
+.Fn clm_tool_complete "struct clm_tool_invocation *inv" "const char *content"
+.Ft void
+.Fn clm_tool_complete_buf "struct clm_tool_invocation *inv" "struct clm_buffer buf"
+.Ft void
+.Fo clm_tool_complete_image
+.Fa "struct clm_tool_invocation *inv"
+.Fa "const char *text"
+.Fa "const char *media_type"
+.Fa "const uint8_t *data"
+.Fa "size_t len"
+.Fc
+.Ft void
+.Fo clm_tool_complete_image_base64
+.Fa "struct clm_tool_invocation *inv"
+.Fa "const char *text"
+.Fa "const char *b64"
+.Fa "size_t b64len"
+.Fc
+.Ft void
+.Fo clm_tool_complete_audio
+.Fa "struct clm_tool_invocation *inv"
+.Fa "const char *text"
+.Fa "const char *media_type"
+.Fa "const uint8_t *data"
+.Fa "size_t len"
+.Fc
+.Ft void
+.Fo clm_tool_complete_audio_base64
+.Fa "struct clm_tool_invocation *inv"
+.Fa "const char *text"
+.Fa "const char *b64"
+.Fa "size_t b64len"
+.Fc
+.Ft void
+.Fn clm_tool_fail "struct clm_tool_invocation *inv" "const char *msg"
+.Ft int
+.Fo clm_tool_permission_respond
+.Fa "struct clm_agent *agent"
+.Fa "const struct clm_permission_req *req"
+.Fa "enum clm_permission_decision decision"
+.Fc
+.Ft const char *
+.Fn clm_permission_req_name "const struct clm_permission_req *req"
+.Ft const char *
+.Fn clm_permission_req_args "const struct clm_permission_req *req"
+.Ft const char *
+.Fn clm_permission_req_schema "const struct clm_permission_req *req"
+.Sh DESCRIPTION
+A tool is a function the model may call.
+.Fn clm_tool_add
+registers one with
+.Fa agent ,
+described by
+.Fa def :
+.Bd -literal -offset indent
+struct clm_tool_def {
+	const char *name;          /* the model's function name */
+	const char *description;
+	const char *params_schema; /* JSON "parameters", or NULL */
+	clm_tool_fn invoke;
+	void *user;
+	size_t output_cap;   /* result clamp in bytes; 0: default */
+	uint64_t timeout_ms; /* per-call deadline; 0: none */
+	unsigned flags;      /* enum clm_tool_flags */
+	clm_tool_detach_fn detach;
+};
+.Ed
+.Pp
+The agent copies
+.Fa def
+and its strings, so neither has to outlive the call.
+A name may be registered once.
+The default
+.Va output_cap
+is 16 KiB, and no cap is larger than 60 KiB.
+.Va detach ,
+if set, is called with
+.Va user
+when the tool is removed or the agent is freed; a tool whose work
+outlives a call uses it to drop its references to the agent.
+.Pp
+.Va flags
+is a bitwise OR of:
+.Bl -tag -width Ds
+.It Dv CLM_TOOL_NO_PROMPT
+The tool runs without asking.
+Without it, every call goes to the permission gate, described below.
+.It Dv CLM_TOOL_HIDDEN
+The tool is not offered to the model.
+It stays callable from inside the library, by plugins for example.
+.It Dv CLM_TOOL_TIMEOUT_OVERRIDABLE , Dv CLM_TOOL_OUTPUT_CAP_OVERRIDABLE
+The tool's schema gains a
+.Va timeout_ms
+or
+.Va output_cap
+parameter, so the model can set them for one call.
+.It Dv CLM_TOOL_VISION , Dv CLM_TOOL_AUDIO
+The tool returns images or audio.
+It is offered only to a model known to take them.
+.El
+.Pp
+.Fn clm_tool_remove
+unregisters the tool
+.Fa name .
+It is safe while a call of that tool is still running: the tool leaves
+the schema at once, and its state is freed when the call ends.
+.Ss Invocations
+The agent calls
+.Va invoke
+once per tool call, with
+.Va user
+from the definition:
+.Bd -literal -offset indent
+typedef void (*clm_tool_fn)(struct clm_tool_invocation *inv,
+    void *tool_user);
+.Ed
+.Pp
+.Va invoke
+must not block.
+It starts the work and returns, and the work later reports the result
+exactly once with one of the
+.Fn clm_tool_complete
+functions or
+.Fn clm_tool_fail .
+It may also report before it returns.
+.Pp
+.Fn clm_tool_invocation_name
+and
+.Fn clm_tool_invocation_args
+return the tool's name and the call's JSON arguments.
+.Fn clm_tool_invocation_loop
+returns the host's native loop, such as a
+.Vt uv_loop_t * ,
+or
+.Dv NULL
+when the host has none.
+.Fn clm_tool_invocation_output_cap
+and
+.Fn clm_tool_invocation_timeout_ms
+return the limits for this call, after any override by the model.
+.Pp
+.Fn clm_tool_invocation_set_cancel
+registers
+.Fa cancel ,
+which the agent calls when the call times out, the turn is cancelled
+or the agent is freed, so the tool can stop its work.
+The tool must still report a result afterward.
+Call it from
+.Va invoke .
+.Ss Results
+.Fn clm_tool_complete
+reports
+.Fa content ,
+a NUL-terminated string.
+.Fn clm_tool_complete_buf
+reports
+.Fa buf ,
+which may hold NUL bytes:
+.Bd -literal -offset indent
+struct clm_buffer {
+	const uint8_t *data; /* may be NULL when len is 0 */
+	size_t len;
+};
+.Ed
+.Pp
+.Fn clm_tool_complete_image
+reports
+.Fa text
+and one image of
+.Fa media_type ,
+which goes to the model in each provider's shape.
+.Fn clm_tool_complete_image_base64
+takes the image as padded base64 and finds its type from its bytes.
+Bad data, an unknown type or an image over 5 MB is replaced by a note
+after
+.Fa text .
+.Pp
+.Fn clm_tool_complete_audio
+and
+.Fn clm_tool_complete_audio_base64
+do the same for one WAV, MP3, FLAC, Ogg or AIFF file, up to 20 MiB.
+The audio goes to the model only when it is known to take audio;
+otherwise a note takes its place.
+.Pp
+.Fn clm_tool_fail
+reports a failure.
+The model sees it as
+.Qq [tool failed: Ar msg ] .
+.Pp
+All of these copy what they are given before they return, and clamp the
+text to the call's output cap.
+.Ss Permission
+A call of a tool without
+.Dv CLM_TOOL_NO_PROMPT
+waits until the frontend answers it.
+The agent passes a request to the
+.Va on_permission
+callback of
+.Vt struct clm_callbacks ;
+an agent with no such callback denies the call.
+.Fn clm_permission_req_name
+and
+.Fn clm_permission_req_args
+return the tool's name and the call's JSON arguments, for display.
+.Fn clm_permission_req_schema
+returns the tool's JSON
+.Qq parameters
+object, from which a frontend can show the arguments in the order the
+tool declares them, or
+.Dv NULL .
+.Pp
+.Fn clm_tool_permission_respond
+answers
+.Fa req
+with one of:
+.Bl -tag -width Ds
+.It Dv CLM_PERM_ALLOW_ONCE , Dv CLM_PERM_DENY_ONCE
+Allow or deny this call.
+.It Dv CLM_PERM_ALLOW_ALWAYS , Dv CLM_PERM_DENY_ALWAYS
+Allow or deny this call and every later call of the same tool, for the
+life of the agent.
+.El
+.Pp
+The answer frees
+.Fa req ;
+it may come at any later time, from the agent's event loop.
+.Sh RETURN VALUES
+.Fn clm_tool_add ,
+.Fn clm_tool_remove
+and
+.Fn clm_tool_permission_respond
+return 0, or a negative
+.Va errno
+value.
+The accessors return pointers that stay valid until the call reports its
+result, or until
+.Fa req
+is answered.
+.Sh ERRORS
+.Bl -tag -width Er
+.It Bq Er EEXIST
+.Fn clm_tool_add :
+a tool of that name is registered.
+.It Bq Er EINVAL
+.Fn clm_tool_add :
+.Fa def
+has no name or no
+.Va invoke .
+.Fn clm_tool_permission_respond :
+.Fa req
+was answered already.
+.It Bq Er ENOENT
+.Fn clm_tool_remove :
+no tool of that name.
+.It Bq Er ENOMEM
+Out of memory.
+.El
+.Sh SEE ALSO
+.Xr clm_agent 3 ,
+.Xr clm-tool 5

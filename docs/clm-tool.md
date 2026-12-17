@@ -549,11 +549,19 @@ ask or deny, with the last request of the user as context.
 
 local text = json.encode(value)
 local value, err = json.decode(text)
+local list = json.array({})
 
 A global
 *json*
-table over
-json-c(3).
+table over cJSON.
+*json.encode*
+writes a non-empty sequence as an array and any other table as an
+object.
+**json.array**(*t*)
+marks
+*t*
+so it is written as an array even when empty, and returns
+*t*.
 *json.null*
 is a sentinel light userdata value representing JSON
 `null`,
@@ -582,6 +590,45 @@ entry sees
 as an empty table, not
 `nil`.
 
+# ENVIRONMENT
+
+`CLM_DEBUG_LOG`
+
+	Where
+	**ctx:log**()
+	lines go; see
+	[clm(1)](clm.md).
+
+`CLM_LUA_CALLBACK_TIMEOUT_MS`
+
+	The time limit on one event callback or turn hook, in milliseconds.
+	The default is 2000.
+
+`CLM_SCRATCH`
+
+	The session's scratch directory, in the environment of every command
+	that
+	**shell_exec**
+	or
+	**clm.exec**()
+	runs.
+
+`CLM_SHELL_KILL_GRACE_MS`
+
+	The time between the SIGTERM and the SIGKILL that stop a cancelled or
+	timed-out command, in milliseconds.
+	The default is 5000.
+
+`SHELL`
+
+	The shell that runs
+	**shell_exec**
+	and
+	**clm.exec**()
+	commands.
+	The default is
+	*/bin/sh*.
+
 # EXAMPLES
 
 -- ~/.config/clm/plugins/hello.lua
@@ -603,6 +650,7 @@ clm.tool_register("hello", {
 
 [clm(1)](clm.md),
 [clm_agent(3)](clm_agent.md),
+[clm_tool_add(3)](clm_tool_add.md),
 [clm-config(5)](clm-config.md),
 [clm-session(5)](clm-session.md)
 

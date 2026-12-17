@@ -397,6 +397,86 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	Servers that need no authentication (most local llama.cpp/Ollama
 	setups) can leave this unset.
 
+`CLM_DEBUG_LOG`
+
+	Path to a file that internal debug logging is appended to.
+	Unset (the default) disables logging entirely, nothing is written,
+	and the check is cheap enough to leave alone in production.
+
+`CLM_LUA_CALLBACK_TIMEOUT_MS`
+
+	The time limit on one plugin event callback, in milliseconds.
+	The default is 2000.
+	See
+	[clm-tool(5)](clm-tool.md).
+
+`CLM_SCRATCH`
+
+	Set by clm, not read: the session's scratch directory, exported to the
+	commands that tools run.
+	See
+	**-r**.
+
+`CLM_SHELL_KILL_GRACE_MS`
+
+	The time between the SIGTERM and the SIGKILL that stop a command clm
+	started, in milliseconds.
+	This applies to a cancelled or timed-out
+	**shell_exec**,
+	background job, monitor or plugin
+	**clm.exec**().
+	The default is 5000.
+
+`DISPLAY`, `WAYLAND_DISPLAY`
+
+	When either is set,
+	**/oauth start**
+	opens the authorize URL with
+	xdg-open(1).
+
+`HOME`
+
+	Base of the default
+	`XDG\_\*`
+	directories, and what a leading
+	*~*
+	in a path expands to.
+
+`NO_COLOR`
+
+	When set, to any value, clm draws without color.
+
+`SHELL`
+
+	The shell that runs
+	**shell_exec**
+	commands and plugin
+	**clm.exec**()
+	commands.
+	The default is
+	*/bin/sh*.
+
+`TERM`
+
+	On the command line, a
+	`TERM`
+	of
+	"dumb",
+	or none, turns color off.
+
+`USER`
+
+	The name that
+	**clm** **peer send**
+	gives as the sender.
+
+`XDG_CACHE_HOME`
+
+	Base directory for the session scratch directories,
+	*clm/scratch/*.
+	Defaults to
+	*~/.cache*.
+
 `XDG_CONFIG_HOME`
 
 	Base directory for
@@ -409,11 +489,21 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	*~/.config*
 	if unset.
 
-`CLM_DEBUG_LOG`
+`XDG_RUNTIME_DIR`
 
-	Path to a file that internal debug logging is appended to.
-	Unset (the default) disables logging entirely, nothing is written,
-	and the check is cheap enough to leave alone in production.
+	Base directory for the agent sockets,
+	*clm/*.
+	Defaults to
+	*/tmp/clm-<uid>*.
+	See
+	*AGENT MESSAGING*.
+
+`XDG_STATE_HOME`
+
+	Base directory for the session logs,
+	*clm/*.
+	Defaults to
+	*~/.local/state*.
 
 # FILES
 
@@ -623,6 +713,9 @@ prints a summary of these commands.
 # SEE ALSO
 
 [clm_agent(3)](clm_agent.md),
+[clm_history_init(3)](clm_history_init.md),
+[clm_host(3)](clm_host.md),
+[clm_tool_add(3)](clm_tool_add.md),
 [clm-config(5)](clm-config.md),
 [clm-session(5)](clm-session.md),
 [clm-tool(5)](clm-tool.md)

@@ -11,6 +11,17 @@
 .Nm clm_agent_compact ,
 .Nm clm_agent_check_connection ,
 .Nm clm_agent_set_provider ,
+.Nm clm_agent_get_base_url ,
+.Nm clm_agent_get_api_key ,
+.Nm clm_agent_get_provider ,
+.Nm clm_provider_build_url ,
+.Nm clm_agent_list_models ,
+.Nm clm_agent_probe_models ,
+.Nm clm_agent_notify ,
+.Nm clm_agent_set_response_schema ,
+.Nm clm_agent_set_system_prompt_suffix ,
+.Nm clm_agent_set_compressor ,
+.Nm clm_agent_take_history_edited ,
 .Nm clm_agent_set_effort ,
 .Nm clm_agent_get_effort ,
 .Nm clm_agent_set_compact_effort ,
@@ -60,6 +71,46 @@
 .Fn clm_agent_check_connection "struct clm_agent *agent"
 .Ft int
 .Fn clm_agent_set_provider "struct clm_agent *agent" "const struct clm_cfg *cfg"
+.Ft "const char *"
+.Fn clm_agent_get_base_url "struct clm_agent *agent"
+.Ft "const char *"
+.Fn clm_agent_get_api_key "struct clm_agent *agent"
+.Ft enum clm_provider
+.Fn clm_agent_get_provider "struct clm_agent *agent"
+.Ft void
+.Fo clm_provider_build_url
+.Fa "char *buf"
+.Fa "size_t bufsz"
+.Fa "const char *base_url"
+.Fa "enum clm_provider provider"
+.Fc
+.Ft int
+.Fo clm_agent_list_models
+.Fa "struct clm_agent *agent"
+.Fa "void (*on_models)(char **ids, void *user)"
+.Fa "void (*on_error)(const char *msg, void *user)"
+.Fa "void *user"
+.Fc
+.Ft int
+.Fo clm_agent_probe_models
+.Fa "struct clm_agent *agent"
+.Fa "const char *base_url"
+.Fa "enum clm_provider provider"
+.Fa "const char *api_key"
+.Fa "void (*on_models)(char **ids, void *user)"
+.Fa "void (*on_error)(const char *msg, void *user)"
+.Fa "void *user"
+.Fc
+.Ft int
+.Fn clm_agent_notify "struct clm_agent *agent" "const char *text"
+.Ft int
+.Fn clm_agent_set_response_schema "struct clm_agent *agent" "const char *schema"
+.Ft int
+.Fn clm_agent_set_system_prompt_suffix "struct clm_agent *agent" "const char *suffix"
+.Ft void
+.Fn clm_agent_set_compressor "struct clm_agent *agent" "const struct clm_compressor *cz"
+.Ft bool
+.Fn clm_agent_take_history_edited "struct clm_agent *agent"
 .Ft int
 .Fn clm_agent_set_effort "struct clm_agent *agent" "const char *effort"
 .Ft "const char *"
@@ -309,6 +360,108 @@ and
 of 0 leave the library default in place, same as at
 .Fn clm_agent_new
 time.
+.Pp
+.Fn clm_agent_get_base_url ,
+.Fn clm_agent_get_api_key
+and
+.Fn clm_agent_get_provider
+return the active connection.
+The strings belong to the agent and stay valid until the next
+.Fn clm_agent_set_provider
+or
+.Fn clm_agent_free .
+They may be passed back to
+.Fn clm_agent_set_provider
+to change only the model.
+.Pp
+.Fn clm_provider_build_url
+writes the request URL for
+.Fa provider
+into
+.Fa buf :
+.Fa base_url
+without trailing slashes, then
+.Sq /
+and the provider's endpoint path.
+It truncates, as
+.Xr snprintf 3
+does, when
+.Fa buf
+is too small.
+.Pp
+.Fn clm_agent_list_models
+fetches the model catalog of the active connection with a GET of its
+.Pa /models
+URL.
+.Fn clm_agent_probe_models
+does the same for another
+.Fa base_url ,
+.Fa provider
+and
+.Fa api_key ,
+which are used only during the call.
+Exactly one callback runs, once, from the event loop:
+.Fa on_models
+with a
+.Dv NULL Ns -terminated
+array of model ids, valid only during the call, or
+.Fa on_error
+with the reason: the server cannot be reached, it answers with an
+error status, or the body has no
+.Li {"data":[{"id":...}]} .
+.Pp
+.Fn clm_agent_notify
+delivers
+.Fa text
+from outside a turn, for example from a background job.
+When the agent is idle, it is the same as
+.Fn clm_agent_submit .
+During a turn,
+.Fa text
+goes into the history as a user message before the turn's next request,
+or starts a new turn if the turn ends first.
+Notifications that arrive together are joined into one message.
+.Pp
+.Fn clm_agent_set_response_schema
+holds every reply to the JSON Schema
+.Fa schema ,
+a JSON string, until it is changed;
+.Dv NULL
+clears it.
+It is sent as
+.Va response_format
+to OpenAI and as
+.Va output_config.format
+to Anthropic.
+.Pp
+.Fn clm_agent_set_system_prompt_suffix
+replaces the host facts that
+.Va cfg->system_prompt_suffix
+set, or removes them when
+.Fa suffix
+is
+.Dv NULL .
+The next turn sends them in a context update.
+.Pp
+.Fn clm_agent_set_compressor
+installs a compressor for history content (see
+.In clm/compress.h ) ,
+for embedders short of memory.
+.Fa cz
+is not copied and must outlive the agent.
+Install it before the first turn: content stored under one compressor
+cannot be read with another.
+.Pp
+.Fn clm_agent_take_history_edited
+returns
+.Dv true ,
+once, when the agent changed earlier messages in place.
+This happens when a server refuses a request and the agent drops the
+media added since the last reply.
+.Va on_message
+does not report it, so a frontend that keeps a session log rewrites it
+from
+.Fn clm_agent_get_history .
 .Pp
 .Fn clm_provider_from_str
 maps a
@@ -562,6 +715,11 @@ the final reply of the model or
 .Fn clm_agent_compact ,
 .Fn clm_agent_check_connection ,
 .Fn clm_agent_set_provider ,
+.Fn clm_agent_list_models ,
+.Fn clm_agent_probe_models ,
+.Fn clm_agent_notify ,
+.Fn clm_agent_set_response_schema ,
+.Fn clm_agent_set_system_prompt_suffix ,
 the hook add and remove functions, and
 .Fn clm_tool_gate_respond
 return 0 on success, or a negative

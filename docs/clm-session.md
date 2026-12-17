@@ -281,6 +281,7 @@ A rewrite in flight, or the remains of one that failed.
 
 [clm(1)](clm.md),
 [clm_agent(3)](clm_agent.md),
+[clm_history_init(3)](clm_history_init.md),
 [clm-config(5)](clm-config.md)
 
 clm - August 28, 2026

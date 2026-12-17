@@ -361,6 +361,64 @@ set in
 or an agent profile.
 Servers that need no authentication (most local llama.cpp/Ollama
 setups) can leave this unset.
+.It Ev CLM_DEBUG_LOG
+Path to a file that internal debug logging is appended to.
+Unset (the default) disables logging entirely, nothing is written,
+and the check is cheap enough to leave alone in production.
+.It Ev CLM_LUA_CALLBACK_TIMEOUT_MS
+The time limit on one plugin event callback, in milliseconds.
+The default is 2000.
+See
+.Xr clm-tool 5 .
+.It Ev CLM_SCRATCH
+Set by clm, not read: the session's scratch directory, exported to the
+commands that tools run.
+See
+.Fl r .
+.It Ev CLM_SHELL_KILL_GRACE_MS
+The time between the SIGTERM and the SIGKILL that stop a command clm
+started, in milliseconds.
+This applies to a cancelled or timed-out
+.Ic shell_exec ,
+background job, monitor or plugin
+.Fn clm.exec .
+The default is 5000.
+.It Ev DISPLAY , Ev WAYLAND_DISPLAY
+When either is set,
+.Ic /oauth start
+opens the authorize URL with
+.Xr xdg-open 1 .
+.It Ev HOME
+Base of the default
+.Ev XDG_*
+directories, and what a leading
+.Pa ~
+in a path expands to.
+.It Ev NO_COLOR
+When set, to any value, clm draws without color.
+.It Ev SHELL
+The shell that runs
+.Ic shell_exec
+commands and plugin
+.Fn clm.exec
+commands.
+The default is
+.Pa /bin/sh .
+.It Ev TERM
+On the command line, a
+.Ev TERM
+of
+.Qq dumb ,
+or none, turns color off.
+.It Ev USER
+The name that
+.Nm clm Cm peer send
+gives as the sender.
+.It Ev XDG_CACHE_HOME
+Base directory for the session scratch directories,
+.Pa clm/scratch/ .
+Defaults to
+.Pa ~/.cache .
 .It Ev XDG_CONFIG_HOME
 Base directory for
 .Pa clm/config.lua ,
@@ -371,10 +429,18 @@ and
 Defaults to
 .Pa ~/.config
 if unset.
-.It Ev CLM_DEBUG_LOG
-Path to a file that internal debug logging is appended to.
-Unset (the default) disables logging entirely, nothing is written,
-and the check is cheap enough to leave alone in production.
+.It Ev XDG_RUNTIME_DIR
+Base directory for the agent sockets,
+.Pa clm/ .
+Defaults to
+.Pa /tmp/clm-<uid> .
+See
+.Sx AGENT MESSAGING .
+.It Ev XDG_STATE_HOME
+Base directory for the session logs,
+.Pa clm/ .
+Defaults to
+.Pa ~/.local/state .
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -568,6 +634,9 @@ and in
 prints a summary of these commands.
 .Sh SEE ALSO
 .Xr clm_agent 3 ,
+.Xr clm_history_init 3 ,
+.Xr clm_host 3 ,
+.Xr clm_tool_add 3 ,
 .Xr clm-config 5 ,
 .Xr clm-session 5 ,
 .Xr clm-tool 5

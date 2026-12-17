@@ -13,7 +13,7 @@ read/write) and integrates with OpenAI-compatible chat completion APIs.
 - OpenAI-compatible API integration (ollama, openai, anthropic providers)
 - libuv event loop integration for async I/O
 - libcurl for HTTP requests
-- json-c for JSON parsing
+- cJSON for JSON parsing
 - Meson build system with hardening flags and UBSan
 - Shared library (`libclm`) with versioned symbol map and pkg-config
 - CLI binary (`clm`) with interactive REPL and oneshot mode
