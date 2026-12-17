@@ -3530,7 +3530,8 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 
 	clm_agent_chain_reset(
 	    agent); /* another server, or another model: no chain */
-	clm_debug("provider switched: %s model=%s", cfg->base_url, new_model);
+	/* cfg may hold the old strings freed above: log the new copies. */
+	clm_debug("provider switched: %s model=%s", new_url, new_model);
 	return 0;
 }
 
