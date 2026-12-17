@@ -408,6 +408,23 @@ meson setup build-ubsan \
 meson test -C build-ubsan
 ```
 
+### Allocation failures
+
+`-Dalloc_fail=true` makes the library's allocations fail at random, so
+the error paths run under ASan. Test code still allocates normally.
+`test/alloc_fail.sh` runs the suite once per seed and lists crashes,
+sanitizer reports and leaks, each with the first frame in clm's code. A
+frame in `test/` usually means the test, not the library, mishandled the
+failure.
+
+```sh
+meson setup build-af -Dalloc_fail=true \
+  -Db_sanitize=address,undefined -Db_lundef=false \
+  -Ddefault_library=static -Dc_link_args='-static-libasan'
+meson compile -C build-af
+test/alloc_fail.sh build-af 20 300   # 20 seeds, 1 call in 300 fails
+```
+
 ## Fuzzing
 
 Fuzz targets are built alongside the tests but never run by `meson test`.
