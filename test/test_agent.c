@@ -1381,6 +1381,54 @@ test_autocompact_mid_chain(uv_loop_t *loop)
 }
 
 /*
+ * A mid-chain compaction that fails in transport, for example on a stall
+ * timeout, ends the turn. The server can still be busy with the summary,
+ * so the agent must not send it the full history at once.
+ */
+static void
+test_autocompact_mid_chain_transport_error(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+
+	canned_reply(srv,
+	    "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"index\":0,"
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_"
+	    "calls\":"
+	    "[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":"
+	    "\"echo_hello\",\"arguments\":\"{}\"}}]}}],"
+	    "\"usage\":{\"prompt_tokens\":99000,\"completion_tokens\":2000,"
+	    "\"total_tokens\":101000}}");
+	canned_reply_short(srv, "{\"choices\":[");
+	canned_reply(srv, final_reply);
+
+	st.agent = make_agent(&st, canned_port(srv));
+
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+
+	CHECK(st.turn_status != 0,
+	    "mid-chain compact transport error: the turn fails");
+	CHECK(canned_request_count(srv) == 2,
+	    "mid-chain compact transport error: no resumed call");
+	CHECK(clm_agent_get_state(st.agent) == CLM_STATE_ERROR,
+	    "mid-chain compact transport error: agent in error state");
+
+	teardown(&st, srv);
+}
+
+/*
  * Mid-chain autocompact on the streamed Responses API: the setup a real
  * session runs on. The chain has to be dropped (the server still holds what
  * was folded away) and the interrupted turn has to carry on by itself.
@@ -5499,6 +5547,7 @@ test_agent_suite(void *arg)
 	test_agent_free_during_bg_exec(&loop);
 	test_autocompact_mid_chain(&loop);
 	test_autocompact_mid_chain_responses_stream(&loop);
+	test_autocompact_mid_chain_transport_error(&loop);
 	test_compact_waits_out_rate_limit(&loop);
 	test_cancel_during_rate_limit_wait(&loop);
 	test_compact_reasoning_fallback(&loop);

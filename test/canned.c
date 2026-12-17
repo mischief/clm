@@ -130,6 +130,7 @@ static const char *
 status_line_for(int status)
 {
 	switch (status) {
+	case 0: /* canned_reply_short */
 	case 200:
 		return "200 OK";
 	case 201:
@@ -178,7 +179,7 @@ send_response(struct conn *c)
 	size_t blen = strlen(body);
 	/* A held reply claims more body than it sends, so the client waits
 	 * for the rest with the connection open. */
-	size_t clen = blen + (srv->hold_next ? 4096 : 0);
+	size_t clen = blen + (srv->hold_next || status == 0 ? 4096 : 0);
 	const char *fmt = "HTTP/1.1 %s\r\n"
 	                  "Content-Type: application/json\r\n"
 	                  "Content-Length: %zu\r\n"
@@ -340,6 +341,12 @@ void
 canned_reply(struct canned_server *s, const char *json_body)
 {
 	canned_reply_status(s, 200, json_body);
+}
+
+void
+canned_reply_short(struct canned_server *s, const char *json_body)
+{
+	canned_reply_status(s, 0, json_body);
 }
 
 void

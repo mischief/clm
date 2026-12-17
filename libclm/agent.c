@@ -1907,7 +1907,10 @@ compact_error_cb(int error_code, const char *error_msg, void *user)
 	agent->inflight = NULL;
 	compact_done(agent);
 
-	if (resume && error_code != -ECANCELED) {
+	/* A positive code is a curl failure such as a stall timeout. The
+	 * server can still be busy with the summary, so do not send it the
+	 * full history at once. End the turn with the error. */
+	if (resume && error_code != -ECANCELED && error_code <= 0) {
 		/* Mid-chain, non-cancel failure: same "not fatal, keep going"
 		 * handling as the success path above -- don't land the whole
 		 * turn in CLM_STATE_ERROR over a compaction hiccup. */

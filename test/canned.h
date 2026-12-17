@@ -40,6 +40,10 @@ void canned_pause_next(struct canned_server *s);
  * stalls: the reply claims more body than it holds. canned_stop() closes
  * it. */
 void canned_hold_next(struct canned_server *s);
+
+/* queue a 200 reply that ends short of its Content-Length, then close.
+ * the client sees a transport error, not an HTTP status. */
+void canned_reply_short(struct canned_server *s, const char *json_body);
 void canned_resume(struct canned_server *s);
 
 /* Number of requests received so far. */
