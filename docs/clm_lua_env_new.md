@@ -263,11 +263,8 @@ returns.
 
 **clm\_lua\_env\_free**()
 frees the Lua states and the environment.
-It removes the hooks and prompt parts that the plugins added.
-It does not remove their tools from the agent, and these tools then
-refer to freed memory.
-Thus free the agent next, and do not start a turn between the two
-calls.
+It removes the tools, hooks and prompt parts that the plugins added, so
+the agent can stay in use.
 It accepts
 `NULL`.
 

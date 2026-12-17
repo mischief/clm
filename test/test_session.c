@@ -284,6 +284,42 @@ append_raw(const char *dir, const char *id, const char *bytes)
 	}
 }
 
+/* After a rewrite the log still appends at the end: a line another writer
+ * added in between is kept, not overwritten. */
+static void
+test_rewrite_appends(const char *dir)
+{
+	struct clm_session *s = NULL;
+	struct clm_history h;
+	char id[128], path[512], buf[4096] = "";
+	FILE *f;
+	size_t n;
+
+	clm_history_init(&h);
+	CHECK(clm_session_create(dir, NULL, "m1", "p1", &s) == 0,
+	    "rewrite-append: create");
+	if (s == NULL)
+		return;
+	(void)snprintf(id, sizeof(id), "%s", clm_session_id(s));
+	CHECK(clm_session_rewrite(s, &h, NULL) == 0, "rewrite-append: rewrite");
+	append_raw(dir, id, "{\"type\":\"outside\"}\n");
+	CHECK(clm_session_log_model(s, "m2", "p2") == 0,
+	    "rewrite-append: log model");
+	clm_session_free(s);
+
+	(void)snprintf(path, sizeof(path), "%s/%s.jsonl", dir, id);
+	f = fopen(path, "r");
+	n = f != NULL ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+	buf[n] = '\0';
+	if (f != NULL)
+		fclose(f);
+	CHECK(strstr(buf, "{\"type\":\"outside\"}") != NULL &&
+	        strstr(buf, "\"m2\"") != NULL,
+	    "rewrite-append: the outside line and the new one both stay");
+	(void)unlink(path);
+	clm_history_free(&h);
+}
+
 static void
 test_crash_tolerance(const char *dir)
 {
@@ -1028,6 +1064,7 @@ test_session_suite(void *arg)
 	test_sha256();
 	test_session_blobs(dir);
 	test_session_spool(dir);
+	test_rewrite_appends(dir);
 	remove_dir(dir);
 
 	return 0;

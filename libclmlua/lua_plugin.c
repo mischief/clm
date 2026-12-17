@@ -1568,6 +1568,11 @@ clm_lua_env_free(struct clm_lua_env *env)
 		 * state is left alone: its heap is bounded by mem_limit, and
 		 * touching it after a panic is worse than leaking it. */
 		for (size_t j = 0; j < p->tool_user_count; j++) {
+			/* The agent can outlive the env: take the tool off
+			 * it before its user data goes. */
+			if (!p->tool_users[j]->removed && p->agent != NULL)
+				(void)clm_tool_remove(
+				    p->agent, p->tool_users[j]->name);
 			if (!p->dead)
 				luaL_unref(p->L, LUA_REGISTRYINDEX,
 				    p->tool_users[j]->invoke_ref);
@@ -1800,7 +1805,7 @@ clm_lua_cfg_load_agent(
 	if (agent_name == NULL) {
 		lua_rawgeti(L, LUA_REGISTRYINDEX, cfg->cfg_ref);
 		lua_getfield(L, -1, "agent");
-		if (lua_isstring(L, -1))
+		if (lua_type(L, -1) == LUA_TSTRING)
 			agent_name = lua_tostring(L, -1);
 		lua_pop(L, 2);
 		if (agent_name == NULL)
@@ -1906,7 +1911,7 @@ clm_lua_cfg_get_str(struct clm_lua_cfg *cfg, const char *key)
 	if (cfg->agent_ref != LUA_NOREF) {
 		lua_rawgeti(L, LUA_REGISTRYINDEX, cfg->agent_ref);
 		lua_getfield(L, -1, key);
-		if (lua_isstring(L, -1))
+		if (lua_type(L, -1) == LUA_TSTRING)
 			val = lua_tostring(L, -1);
 		lua_pop(L, 2);
 		if (val != NULL)
@@ -1915,7 +1920,7 @@ clm_lua_cfg_get_str(struct clm_lua_cfg *cfg, const char *key)
 
 	lua_rawgeti(L, LUA_REGISTRYINDEX, cfg->cfg_ref);
 	lua_getfield(L, -1, key);
-	if (lua_isstring(L, -1))
+	if (lua_type(L, -1) == LUA_TSTRING)
 		val = lua_tostring(L, -1);
 	lua_pop(L, 2);
 	return val;
@@ -2025,7 +2030,7 @@ cfg_table_entry_str(lua_State *L, int cfg_ref, const char *table,
 		return false;
 	}
 	lua_getfield(L, -1, key);
-	if (lua_isstring(L, -1))
+	if (lua_type(L, -1) == LUA_TSTRING)
 		*out = lua_tostring(L, -1);
 	lua_pop(L, 4);
 	return true;
@@ -2106,7 +2111,7 @@ cfg_provider_model_str(lua_State *L, int cfg_ref, const char *provider_name,
 				lua_getfield(L, -1, model_id);
 				if (lua_istable(L, -1)) {
 					lua_getfield(L, -1, key);
-					if (lua_isstring(L, -1))
+					if (lua_type(L, -1) == LUA_TSTRING)
 						*out = lua_tostring(L, -1);
 					found = true;
 				}

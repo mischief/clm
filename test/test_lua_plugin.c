@@ -279,6 +279,8 @@ test_plugin_loads(void)
 	}
 
 	clm_lua_env_free(env);
+	CHECK(clm_tool_remove(agent, "reverse_string") == -ENOENT,
+	    "freeing the env takes its tools off the agent");
 	clm_agent_free(agent);
 	clm_host_uv_free(host);
 	return 0;
@@ -1599,7 +1601,8 @@ test_cfg_list_names(void)
 	const char *src = "return { providers = {\n"
 	                  "  p1 = { url = 'http://a', models = { ['m-a'] = {}, "
 	                  "['m-b'] = {} } },\n"
-	                  "  p2 = { url = 'http://b' } },\n"
+	                  "  p2 = { url = 'http://b', port = 8080 } },\n"
+	                  "  model = 42,\n"
 	                  "  tools = { t = { x = 1 } } }\n";
 	struct clm_lua_cfg *lcfg;
 	char **list;
@@ -1630,6 +1633,15 @@ test_cfg_list_names(void)
 
 	CHECK(clm_lua_cfg_list_names(lcfg, "agents") == NULL,
 	    "names: a table that is not there lists nothing");
+	/* A number is not a string: no pointer to a converted copy. */
+	CHECK(clm_lua_cfg_get_str(lcfg, "model") == NULL,
+	    "get_str: a number reads as NULL");
+	CHECK(clm_lua_cfg_provider_str(lcfg, "p2", "port") == NULL,
+	    "provider_str: a number reads as NULL");
+	CHECK(clm_lua_cfg_provider_str(lcfg, "p2", "url") != NULL &&
+	        strcmp(clm_lua_cfg_provider_str(lcfg, "p2", "url"),
+	            "http://b") == 0,
+	    "provider_str: a string reads back");
 	clm_lua_cfg_free(lcfg);
 
 	json = clm_lua_load_config(path);

@@ -120,20 +120,21 @@ CLM_API struct clm_lua_cfg *clm_lua_cfg_load(const char *path, char **errmsg);
  * Load an agent profile. If agent_name is non-NULL, loads
  * <agents_dir>/<agent_name>.lua and merges it. If NULL, reads the
  * "agent" key from the config to determine the name.
- * Returns 0 on success, -1 if the agent file is not found.
+ * Returns 0 on success, or -1 on any failure (no name, a missing file, or
+ * an error in it).
  */
 CLM_API int clm_lua_cfg_load_agent(
     struct clm_lua_cfg *cfg, const char *agents_dir, const char *agent_name);
+
+/* A top-level (or agent-table) integer setting, or `fallback` if unset. */
+CLM_API int64_t clm_lua_cfg_get_int(
+    struct clm_lua_cfg *cfg, const char *key, int64_t fallback);
 
 /*
  * Query a string field from the resolved agent config.
  * Returns NULL if the field is absent or not a string.
  * The returned pointer is valid for the lifetime of the cfg.
  */
-/* A top-level (or agent-table) integer setting, or `fallback` if unset. */
-CLM_API int64_t clm_lua_cfg_get_int(
-    struct clm_lua_cfg *cfg, const char *key, int64_t fallback);
-
 CLM_API const char *clm_lua_cfg_get_str(
     struct clm_lua_cfg *cfg, const char *key);
 

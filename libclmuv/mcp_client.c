@@ -1318,6 +1318,15 @@ clm_mcp_connect(struct clm_agent *agent, struct uv_loop_s *loop,
 	client->url = server_cfg->url != NULL ? strdup(server_cfg->url) : NULL;
 	client->api_key =
 	    server_cfg->api_key != NULL ? strdup(server_cfg->api_key) : NULL;
+	if (client->name == NULL ||
+	    (server_cfg->url != NULL && client->url == NULL) ||
+	    (server_cfg->api_key != NULL && client->api_key == NULL)) {
+		free(client->name);
+		free(client->url);
+		free(client->api_key);
+		free(client);
+		return -ENOMEM;
+	}
 	client->timeout_ms = server_cfg->timeout_ms != 0
 	    ? server_cfg->timeout_ms
 	    : MCP_DEFAULT_TIMEOUT_MS;

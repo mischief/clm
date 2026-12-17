@@ -953,6 +953,14 @@ clm_session_rewrite(struct clm_session *s, const struct clm_history *h,
 		goto fail;
 	}
 
+	/* Later appends must stay atomic writes at the end, as for a log
+	 * opened with O_APPEND. */
+	{
+		int fl = fcntl(fd, F_GETFL);
+
+		if (fl >= 0)
+			(void)fcntl(fd, F_SETFL, fl | O_APPEND);
+	}
 	(void)close(s->fd);
 	s->fd = fd;
 	s->has_msgs = msgs;

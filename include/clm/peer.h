@@ -109,8 +109,9 @@ CLM_API void clm_peer_listen_close(struct clm_peer_listener *l);
 /*
  * Send text to target and wait for one reply from it. A temporary listener
  * signs the message, and the message asks the recipient to reply. *reply
- * gets the text, which the caller frees. Returns what clm_peer_send and
- * clm_peer_listen_next return; a refused or unanswered send is an error.
+ * gets the text, which the caller frees. Returns 0, or the negative errno
+ * of clm_peer_send or clm_peer_listen_next. A busy recipient that does not
+ * take the message at once may still reply, so the wait goes on.
  */
 CLM_API int clm_peer_request(const char *target, const char *from_name,
     const char *text, int timeout_ms, char **reply, char *to, size_t tolen,

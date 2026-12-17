@@ -323,6 +323,8 @@ value.
 returns 0 when a reply arrived, or a negative
 *errno*
 value from the send or from the wait.
+When the recipient is busy and does not take the message at once, it
+still waits for the reply.
 
 **clm_peer_list**()
 returns
