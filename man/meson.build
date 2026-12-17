@@ -1,6 +1,6 @@
 mandoc = find_program('mandoc', required: false)
 
-install_man(files(
+man_pages = files(
   'clm.1',
   'clm_agent.3',
   'clm_history_init.3',
@@ -9,19 +9,29 @@ install_man(files(
   'clm-config.5',
   'clm-session.5',
   'clm-tool.5',
-))
+)
+install_man(man_pages)
 
-# Doc coverage: every exported clm_* symbol in libclm should have a .Fn/.Fo
-# entry in some man/*.3 page. A run_target (`ninja -C build check-docs`),
-# not a test() -- this intentionally doesn't gate a plain `meson test`,
-# since 100% API coverage is an ongoing target to check on demand, not a
-# pass/fail bar every test run should enforce. Requires the real
-# libclm.so (not a static archive) since it greps `nm -D` output.
+# Doc coverage: every exported clm_* symbol in libclm has a .Fn/.Fo entry
+# in some man/*.3 page. A test, so a new function without a page fails
+# `meson test`; `ninja -C build check-docs` runs it alone. It reads
+# `nm -D`, so it needs the shared libclm.so, not a static archive.
 if mandoc.found() and not want_static
+  check_docs = find_program('check-docs.sh')
   run_target('check-docs',
-    command: [find_program('check-docs.sh'),
-      clm_lib.full_path(), meson.current_source_dir()],
+    command: [check_docs, clm_lib.full_path(), meson.current_source_dir()],
   )
+  if get_option('tests')
+    test('doc-coverage', check_docs,
+      args: [clm_lib.full_path(), meson.current_source_dir()],
+      depends: clm_lib,
+      suite: 'docs',
+    )
+    test('man-lint', mandoc,
+      args: ['-Tlint', '-Wwarning'] + man_pages,
+      suite: 'docs',
+    )
+  endif
 endif
 
 # Committed markdown mirrors of the man pages, in ../docs/, generated via
