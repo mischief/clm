@@ -4285,6 +4285,31 @@ test_caps_wait_offline(uv_loop_t *loop)
 	uv_run(st.loop, UV_RUN_DEFAULT);
 }
 
+/* A probe that never answers: the turn goes when the wait timer fires, and
+ * the fired timer is released (LeakSanitizer checks). */
+static void
+test_caps_wait_timeout(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+
+	st.loop = loop;
+	st.fast_timers = 1;
+	st.context_size = 32768;
+	srv = canned_start(loop);
+	/* Replies go in the order they are sent: the paused probe's last. */
+	canned_pause_next(srv);
+	canned_reply(srv, final_reply);
+	canned_reply(srv, "{\"data\":[]}");
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_check_connection(st.agent) == 0, "caps timeout: probe");
+	CHECK(clm_agent_submit(st.agent, "hi") == 0, "caps timeout: submit");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0, "caps timeout: the turn goes without it");
+	canned_resume(srv);
+	teardown(&st, srv);
+}
+
 /* The first turn waits for the catalogue, which says the model takes
  * audio: read_audio is offered with no audio key in config. */
 static void
@@ -5542,6 +5567,7 @@ test_agent_suite(void *arg)
 	test_openrouter_error_detail(&loop);
 	test_caps_wait(&loop);
 	test_caps_wait_offline(&loop);
+	test_caps_wait_timeout(&loop);
 	test_binary_tool_output(&loop);
 	test_bg_exec(&loop);
 	test_agent_free_during_bg_exec(&loop);

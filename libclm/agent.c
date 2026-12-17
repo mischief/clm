@@ -881,6 +881,9 @@ on_caps_timer(void *arg)
 {
 	struct clm_agent *agent = arg;
 
+	/* A fired timer stays the core's to release. */
+	if (agent->caps_timer != NULL && agent->host->timer_cancel != NULL)
+		agent->host->timer_cancel(agent->caps_timer);
 	agent->caps_timer = NULL;
 	clm_agent_start_turn(agent);
 }
