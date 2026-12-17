@@ -1599,18 +1599,22 @@ test_commands(void)
 	        -ENOENT,
 	    "no plugin env means no plugin commands");
 
-	/* A request the server holds for 2.5 s: past the callback limit. */
+	/* A request the server holds past the callback limit, set low here
+	 * so the wait is short. */
+	CHECK(setenv("CLM_LUA_CALLBACK_TIMEOUT_MS", "200", 1) == 0,
+	    "set callback limit");
 	canned_pause_next(srv);
 	canned_reply(srv, "PAGE BODY");
 	memset(&r, 0, sizeof(r));
 	CHECK(clm_lua_command_run(env, "fetch", "", cmd_result_cb, &r) == 0,
 	    "fetch starts");
-	(void)cmd_wait_more(&r, 2500);
+	(void)cmd_wait_more(&r, 400);
 	CHECK(r.calls == 0, "fetch is still waiting on the server");
 	canned_resume(srv);
 	(void)cmd_wait_more(&r, 2000);
 	CHECK(r.calls == 1 && r.status == 0 && strcmp(r.text, "PAGE BODY") == 0,
-	    "a command may wait on http longer than 2 s");
+	    "a command may wait on http longer than the callback limit");
+	unsetenv("CLM_LUA_CALLBACK_TIMEOUT_MS");
 
 	/* timeout_ms answers early; the late reply must not touch the run. */
 	canned_pause_next(srv);

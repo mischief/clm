@@ -133,6 +133,14 @@ local function status_line(t)
 	return ""
 end
 
+-- Wait for the turn to end: the status bar shows the turn's tok/s in
+-- place of the busy spinner.
+local function wait_idle(t, timeout)
+	return wait_until(function()
+		return has(status_line(t), "tok/s")
+	end, timeout or 5, t)
+end
+
 local function last_line(t)
 	local l = t:lines()
 
@@ -176,6 +184,16 @@ local function new_sessions(before)
 	end
 	table.sort(out)
 	return out
+end
+
+-- The text of every session log in the run, joined.
+local function session_logs()
+	local out = {}
+
+	for f in pairs(jsonl_set(SESSIONS)) do
+		out[#out + 1] = read_file(SESSIONS .. "/" .. f) or ""
+	end
+	return table.concat(out, "\n")
 end
 
 local function nonblank(lines)
@@ -285,7 +303,7 @@ tests.scroll_stable = function(url)
 	    "scroll-stable: viewport unchanged partway through a new " ..
 	    "streamed reply while scrolled up")
 
-	t:pump(1.5)
+	wait_idle(t)
 	check(transcript(t) == scrolled,
 	    "scroll-stable: viewport still unchanged once the new reply " ..
 	    "finishes streaming")
@@ -380,9 +398,11 @@ tests.margin = function(url)
 	t:send("show me fruit\r")
 	must(t:wait_for("Apple", 15), "no response before resize")
 	t:send(string.rep("x", 200)) -- grow the input box
-	t:pump(0.6)
+	t:wait_for(string.rep("x", 40), 2)
 	t:send(driver.CTRL_U) -- shrink it back, vacating those rows
-	t:pump(0.6)
+	wait_until(function()
+		return not has(t:text(), "xxxxxxxxxx")
+	end, 2, t)
 	local left_clear = true
 	local right_clear = true
 	local lines = t:lines()
@@ -403,14 +423,16 @@ tests.margin = function(url)
 	-- than squeezing the text.
 	t = driver.new(BIN, url, { rows = 10, cols = 7 })
 	t:send("show me fruit\r")
-	t:pump(3.0)
-	rows = nonblank(transcript_lines(t))
 	local any_flush = false
-	for _, ln in ipairs(rows) do
-		if trim(ln:sub(1, 1)) ~= "" then
-			any_flush = true
+	wait_until(function()
+		rows = nonblank(transcript_lines(t))
+		for _, ln in ipairs(rows) do
+			if trim(ln:sub(1, 1)) ~= "" then
+				any_flush = true
+			end
 		end
-	end
+		return any_flush
+	end, 5, t)
 	check(#rows > 0 and any_flush,
 	    "margin: dropped when the screen cannot spare it")
 	t:close()
@@ -506,9 +528,11 @@ tests.commands = function(url)
 	    "commands: /help lists commands")
 	t:send("show me fruit\r")
 	must(t:wait_for("Yellow", 15), "no reply before clear")
-	t:pump(1.0) -- let the stream finish so nothing re-appends after clear
+	wait_idle(t) -- so nothing re-appends after clear
 	t:send("/clear\r")
-	t:pump(0.5)
+	wait_until(function()
+		return not has(t:text(), "Apple")
+	end, 2, t)
 	check(not has(t:text(), "Apple"),
 	    "commands: /clear wipes the transcript")
 	t:close()
@@ -526,18 +550,22 @@ tests.effort = function(url)
 	t:pump(0.4)
 	check(has(t:text(), "effort: low"), "effort: level accepted")
 	t:send("/effort \t")
-	t:pump(0.5)
+	t:wait_for("xhigh", 2)
 	local txt = t:text()
 	check(has(txt, "xhigh") and has(txt, "medium"),
 	    "effort: TAB lists the levels")
 	t:send(driver.CTRL_U)
 	t:pump(0.2)
 	t:send("/effo\t")
-	t:pump(0.5)
+	wait_until(function()
+		return has(last_line(t), "/effort")
+	end, 2, t)
 	check(has(t:text(), "/effort"), "effort: command name completes")
 	t:send(driver.CTRL_U)
 	t:send("/effort \t")
-	t:pump(0.5)
+	wait_until(function()
+		return count(t:text(), "xhigh") >= 2
+	end, 2, t)
 	-- A second listing stays apart from the first.
 	local blank_after = false
 	local l = body(t)
@@ -561,7 +589,10 @@ tests.queueing = function(url)
 	t:send("second\r")
 	check(t:wait_for("(queued)", 3),
 	    "queueing: a prompt sent while busy shows the queue marker")
-	t:pump(6.0)
+	-- Both turns done: each logs one assistant reply.
+	wait_until(function()
+		return count(session_logs(), '"role":"assistant"') >= 2
+	end, 8, t)
 	check(not has(t:text(), "turn already in progress"),
 	    "queueing: no in-progress rejection reaches the transcript")
 	t:send("/quit\r")
@@ -605,7 +636,7 @@ tests.permission = function(url)
 	    "permission: single-line parameter stays beside its name")
 	check(has(txt, "(y) once"), "permission: prompt shows the key choices")
 	t:send("y")
-	t:pump(1.0)
+	t:wait_for("allowed", 3)
 	check(has(t:text(), "allowed"), "permission: 'y' approves the call")
 	t:close()
 
@@ -628,7 +659,7 @@ tests.permission = function(url)
 	-- Approve, then check the one-line tool summary: a newline inside the
 	-- command is escaped, not flattened into a space.
 	t:send("y")
-	t:pump(1.0)
+	t:wait_for("ran 1 command", 5)
 	local lines = {}
 	for _, ln in ipairs(body(t)) do
 		lines[ln] = true
@@ -656,7 +687,7 @@ tests.permission = function(url)
 	check(at(txt, "new_str: after text") < at(txt, "replace_all: false"),
 	    "permission: unordered arguments follow the named ones")
 	t:send("n")
-	t:pump(1.0)
+	t:wait_for("denied", 3)
 	t:close()
 
 	-- A fresh session, deny this time.
@@ -665,7 +696,7 @@ tests.permission = function(url)
 	t:send("shelltest please\r")
 	must(t:wait_for("allow tool", 15), "no permission prompt (deny)")
 	t:send("n")
-	t:pump(1.0)
+	t:wait_for("denied", 3)
 	check(has(t:text(), "denied"), "permission: 'n' denies the call")
 	t:close()
 end
@@ -701,15 +732,18 @@ tests.cancel_tools = function(url)
 	t:wait_for("online", 8)
 	t:send("manytest please\r")
 	must(t:wait_for("executing shell command", 15), "no tool call")
-	t:pump(0.5)
+	-- The tool rate limit lets a burst of 8 start at once.
+	wait_until(function()
+		return #sys.listdir(scratch) >= 8
+	end, 2, t)
 	local started = #sys.listdir(scratch)
 	check(started < many,
 	    "cancel: the rate limit leaves part of the batch parked")
 	t:send(driver.ESCAPE)
 	must(t:wait_for("cancelled", 8), "cancel not reflected")
-	for _ = 1, 6 do
-		t:pump(1.0)
-	end
+	-- The tool rate limit refills one call a second, so a parked call
+	-- that still ran would show within this time.
+	t:pump(2.5)
 	check(#sys.listdir(scratch) <= started + 1,
 	    "cancel: parked calls do not run after the turn is cancelled")
 	t:send("hello again\r")
@@ -770,11 +804,11 @@ tests.expand_command = function(url)
 	t:wait_for("online", 8)
 	t:send("longtest please\r")
 	must(t:wait_for("executing shell command", 15), "no tool call")
-	t:pump(0.5)
+	t:wait_for("...", 2)
 	check(has(t:text(), "...") and not has(t:text(), "xEND"),
 	    "command: the long command is clamped with an ellipsis")
 	t:send("\15") -- ^O
-	t:pump(0.5)
+	t:wait_for("xEND", 2)
 	check(has(t:text(), "xEND"),
 	    "command: ^O expands the clamped command in full")
 	t:close()
@@ -799,8 +833,12 @@ tests.paste = function(url)
 
 	t:send("\r")
 	must(t:wait_for("Apple", 15), "no reply after submitting paste")
-	-- Give any queued split turns time to reach the server.
-	t:pump(1.0)
+	-- Give any queued split turns time to reach the server: they would
+	-- go right after the first turn ends.
+	wait_until(function()
+		return has(status_line(t), "tok/s")
+	end, 5, t)
+	t:pump(0.2)
 	local txt = t:text()
 	mock.request_log(nil)
 	local log = read_file(reqlog) or ""
@@ -821,7 +859,7 @@ tests.paste = function(url)
 	    "    typedef int (*handler)(int fd, void *user);\r\r" ..
 	    "    int add_io(int fd, handler h, void *user);" ..
 	    driver.PASTE_END)
-	t:pump(0.5)
+	t:wait_for("add_io", 2)
 	local lines = t:lines()
 	local last = 1
 	for i, ln in ipairs(lines) do
@@ -848,7 +886,9 @@ tests.paste = function(url)
 	t:pump(0.6)
 	t:send("\r")
 	must(t:wait_for("Apple", 15), "no reply after big paste")
-	t:pump(0.5)
+	wait_until(function()
+		return has(status_line(t), "tok/s")
+	end, 5, t)
 	t:send("/quit\r")
 	t:pump(0.8)
 	t:close()
@@ -871,11 +911,11 @@ tests.session = function(url)
 	t:wait_for("online", 8)
 	t:send("show me fruit\r")
 	must(t:wait_for("Yellow", 15), "no reply to log")
-	t:pump(0.5)
+	wait_idle(t)
 	-- /session names the log this run writes, and the status bar carries
 	-- the same short id.
 	t:send("/session\r")
-	t:pump(0.5)
+	t:wait_for("resume: clm --resume", 2)
 	local txt = t:text()
 	check(has(txt, "session: ") and has(txt, "resume: clm --resume"),
 	    "session: /session prints the id and how to resume it")
@@ -932,7 +972,7 @@ tests.resume_collapse = function(url)
 	must(t:wait_for("Yellow", 15), "no reply to the first turn")
 	t:send("shelltest two\r")
 	must(t:wait_for("ran 1 command", 15), "no second cluster")
-	t:pump(1.0)
+	wait_idle(t)
 	t:send("/quit\r")
 	t:pump(0.8)
 	t:close()
@@ -948,7 +988,7 @@ tests.resume_collapse = function(url)
 	t = driver.new(BIN, url, { rows = 40, cols = 100,
 	    args = { "--resume", sid:sub(-8) } })
 	must(t:wait_for("resumed session", 10), "no resume banner")
-	t:pump(0.5)
+	t:wait_for("(^O to expand)", 2)
 	local txt = t:text()
 	check(has(txt, "(^O to expand)"),
 	    "resume: an older tool cluster is collapsed")
@@ -965,14 +1005,23 @@ tests.session_compact = function(url)
 
 	t:wait_for("online", 8)
 	-- Enough turns that the leading context update is not half the log.
-	for _ = 1, 6 do
+	for i = 1, 6 do
 		t:send("show me fruit\r")
-		must(t:wait_for("Yellow", 15), "no reply to log")
-		t:pump(0.3)
+		must(wait_until(function()
+			return count(session_logs(), '"role":"assistant"') >= i
+		end, 15, t), "no reply to log")
 	end
 	t:send("/compact\r")
 	must(t:wait_for("compacting", 10), "no compaction started")
-	t:pump(3.0)
+	-- The rewrite is done once the old log is kept as .bak.
+	wait_until(function()
+		for _, f in ipairs(new_sessions(before)) do
+			if exists(SESSIONS .. "/" .. f .. ".bak") then
+				return true
+			end
+		end
+		return false
+	end, 10, t)
 	t:send("/quit\r")
 	t:pump(0.8)
 	t:close()
@@ -1058,7 +1107,9 @@ tests.clear_gauge = function(url)
 	t:wait_for("online", 8)
 	t:send("show me fruit\r")
 	must(t:wait_for("Yellow", 15), "no reply")
-	t:pump(0.5)
+	wait_until(function()
+		return has(status_line(t), "%")
+	end, 3, t)
 	check(has(status_line(t), "%"),
 	    "clear_gauge: the gauge appears once a turn reports usage")
 	t:send("/clear\r")
@@ -1078,7 +1129,7 @@ tests.scratch = function(url)
 	local t = driver.new(BIN, url, { rows = 20, cols = 100 })
 	t:wait_for("online", 8)
 	t:send("/session\r")
-	t:pump(0.6)
+	t:wait_for("resume: clm --resume", 2)
 	local sid = nil
 	for ln in t:text():gmatch("[^\n]+") do
 		if trim(ln):sub(1, 8) == "session:" then
@@ -1088,7 +1139,7 @@ tests.scratch = function(url)
 	end
 	check(sid ~= nil, "scratch: session id available")
 	t:send("say something\r") -- one request, so the prompt goes out
-	t:pump(1.5)
+	wait_idle(t)
 	t:send("/quit\r")
 	t:pump(0.8)
 	t:close()
@@ -1135,7 +1186,9 @@ tests.scratch_clear = function(url)
 	local t = driver.new(BIN, url, { rows = 30, cols = 120 })
 	t:wait_for("online", 8)
 	t:send("say something\r")
-	t:pump(1.5)
+	wait_until(function()
+		return has(status_line(t), "tok/s")
+	end, 5, t)
 	t:send("/clear\r")
 	must(t:wait_for("[new session ", 5), "no new session")
 	local sid = t:text():match("%[new session ([%w%-]+)%]")
@@ -1144,7 +1197,9 @@ tests.scratch_clear = function(url)
 	must(t:wait_for("[! exit 0]", 10), "the ! command never ended")
 	check(has(t:text(), "SCR=" .. root .. "/" .. sid),
 	    "scratch_clear: CLM_SCRATCH names the new session's dir")
-	t:pump(1.5)
+	wait_until(function()
+		return has(read_file(reqlog) or "", "this session's id: " .. sid)
+	end, 5, t)
 	t:send("/quit\r")
 	t:pump(0.8)
 	t:close()
@@ -1204,7 +1259,7 @@ tests.plugin_commands = function(url)
 	check(t:wait_for("kaboom", 5),
 	    "plugin commands: an error shows with its message")
 	t:send("/hel\t")
-	t:pump(0.5)
+	t:wait_for("/hello", 2)
 	check(has(t:text(), "/help") and has(t:text(), "/hello"),
 	    "plugin commands: TAB offers built-in and plugin names")
 	t:send("\21") -- ^U clears the line
@@ -1246,18 +1301,22 @@ clm.tool_register("%s_tool", {
 	t:wait_for("online", 8)
 
 	t:send("/plugin lo\t")
-	t:pump(0.4)
+	wait_until(function()
+		return has(last_line(t), "/plugin load")
+	end, 2, t)
 	check(has(last_line(t), "/plugin load"),
 	    "plugin_load: TAB completes the verb")
 	t:send("\t")
-	t:pump(0.4)
+	t:wait_for("demo2", 2)
 	check(has(t:text(), "demo") and has(t:text(), "demo2"),
 	    "plugin_load: TAB lists the opt-in plugins")
 	t:send("\21/plugin load demo\r")
 	check(t:wait_for("[plugin demo loaded]", 5),
 	    "plugin_load: an empty session loads without asking")
 	t:send("/plugin load de\t")
-	t:pump(0.4)
+	wait_until(function()
+		return has(last_line(t), "/plugin load demo2")
+	end, 2, t)
 	check(has(last_line(t), "/plugin load demo2"),
 	    "plugin_load: TAB leaves out a loaded plugin")
 	t:send("\21/plugin load demo\r")
@@ -1276,11 +1335,13 @@ clm.tool_register("%s_tool", {
 	t:send("y")
 	check(t:wait_for("[plugin demo2 loaded]", 5), "plugin_load: y loads")
 	t:send("/plugin\r")
-	t:pump(0.5)
+	t:wait_for("loaded plugins:", 3)
 	check(has(t:text(), "loaded plugins:"), "plugin_load: /plugin lists")
 
 	t:send("again\r")
-	t:pump(3.0)
+	wait_until(function()
+		return has(read_file(reqlog) or "", '"again"')
+	end, 5, t)
 	t:close()
 	mock.request_log(nil)
 	local reqs = {}
@@ -1306,7 +1367,10 @@ tests.narrow_status = function(url)
 	t:wait_for("online", 8)
 	t:send("show me fruit\r")
 	must(t:wait_for("Yellow", 15), "no reply")
-	t:pump(1.0)
+	wait_until(function()
+		local s = status_line(t)
+		return has(s, "tok/s") and has(s, "%")
+	end, 5, t)
 	local wide = status_line(t)
 	check(has(wide, "[online]") and has(wide, "%") and
 	    has(wide, "^G help"), "status: a wide bar shows every piece")
@@ -1667,7 +1731,9 @@ tests.agent_switch = function(url)
 	a:wait_for("online", 8)
 	check(socks() == 1, "agent_switch: the first agent has a socket")
 	a:send("/agent test\r")
-	a:pump(2.0)
+	wait_until(function()
+		return has(a:text(), "[switched to agent: test]") and socks() == 1
+	end, 5, a)
 	check(has(a:text(), "[switched to agent: test]"),
 	    "agent_switch: the profile switch happened")
 	check(socks() == 1,

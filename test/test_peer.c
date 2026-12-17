@@ -439,7 +439,7 @@ test_listener(void *arg)
 
 	/* Another sender is refused while the filter waits for b. */
 	pid = child_send("lx", "a", "from a");
-	CHECK(clm_peer_listen_next(l, 1500, "b", &msg) == -ETIMEDOUT,
+	CHECK(clm_peer_listen_next(l, 400, "b", &msg) == -ETIMEDOUT,
 	    "a filtered wait ignores other senders");
 	CHECK(
 	    child_status(pid) == 1, "the other sender is told it was refused");

@@ -107,7 +107,8 @@ function Tui:drain(timeout, quiet, wait)
 	end
 end
 
--- Feed output into the emulator for a fixed window of time.
+-- Feed output into the emulator for a fixed window of time, or until the
+-- program exits.
 function Tui:pump(seconds)
 	local deadline = sys.now() + seconds
 
@@ -118,6 +119,10 @@ function Tui:pump(seconds)
 		end
 		if data ~= nil then
 			self.screen:feed(data)
+		elseif self.pid ~= nil and sys.wait(self.pid, true) == self.pid then
+			self.pid = nil
+			self:drain(0.05, 0.01)
+			return
 		end
 	end
 end
@@ -192,7 +197,8 @@ end
 
 function Tui:close()
 	if self.pid ~= nil then
-		self:send("quit\r")
+		-- ^U first: text left in the input box would join the quit.
+		self:send("\21quit\r")
 		-- A normal quit exits promptly. Wait only briefly, then fall
 		-- back to a signal for a wedged client.
 		local deadline = sys.now() + 0.3
