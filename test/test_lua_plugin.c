@@ -113,6 +113,10 @@ start_pending_tool(
 		return r < 0 ? r : -EIO;
 	completion = pending->http_success;
 	completion_user = pending->http_user;
+	/* The turn is gone after its completion: keep only a later call. */
+	pending->http_success = NULL;
+	pending->http_error = NULL;
+	pending->http_user = NULL;
 	(void)snprintf(json, sizeof(json),
 	    "{\"choices\":[{\"message\":{\"role\":\"assistant\","
 	    "\"content\":null,\"tool_calls\":[{\"id\":\"pending-1\","
@@ -1102,6 +1106,42 @@ test_proc_teardown(void)
 	return 0;
 }
 
+/* A plugin that fails at load after it registered a tool and started a
+ * process and a timer: none of them may outlive it. */
+static int
+test_load_failure_teardown(void)
+{
+	uv_loop_t loop;
+	struct clm_host *uv_host = NULL;
+	struct clm_agent *agent = NULL;
+	struct clm_lua_env *env = NULL;
+	struct clm_cfg cfg = {
+	    .api_key = "test",
+	    .base_url = "http://proc.invalid/v1/chat/completions",
+	    .provider = CLM_PROVIDER_OPENAI,
+	    .model = "test",
+	    .max_iterations = 1,
+	};
+
+	CHECK(uv_loop_init(&loop) == 0, "loadfail loop init");
+	CHECK(clm_host_uv_new(&loop, &uv_host) == 0, "loadfail uv host");
+	CHECK(clm_agent_new(&cfg, uv_host, NULL, NULL, &agent) == 0,
+	    "loadfail agent");
+	CHECK(clm_lua_env_new(agent, &env) == 0, "loadfail lua env");
+	(void)clm_lua_load_plugins(env, "test/plugins_loadfail");
+	CHECK(clm_tool_remove(agent, "loadfail_tool") == -ENOENT,
+	    "loadfail: the failed plugin's tool is gone");
+	/* The process output and the timer would reach the freed plugin. */
+	for (int i = 0; i < 20; i++)
+		uv_run(&loop, UV_RUN_NOWAIT), usleep(10000);
+	clm_lua_env_free(env);
+	clm_agent_free(agent);
+	uv_run(&loop, UV_RUN_DEFAULT);
+	clm_host_uv_free(uv_host);
+	CHECK(uv_loop_close(&loop) == 0, "loadfail leaves no handles");
+	return 0;
+}
+
 struct exec_state {
 	int done;
 	char content[256];
@@ -1831,6 +1871,7 @@ test_lua_plugin_suite(void *arg)
 	test_cfg_tuning();
 	test_proc_plugin();
 	test_proc_teardown();
+	test_load_failure_teardown();
 	test_exec_and_opt_plugins();
 	test_hook_plugin();
 	test_jev_guard();

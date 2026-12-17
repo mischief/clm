@@ -1195,6 +1195,34 @@ sandbox_state(lua_State *L, struct clm_lua_plugin *plugin)
 /* Plugin loading                                                      */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Undo everything a plugin set up: hooks, processes, timers and requests,
+ * and its tools, then free it. A dead state is left alone: its heap is
+ * bounded by mem_limit, and touching it after a panic is worse.
+ */
+static void
+plugin_free(struct clm_lua_plugin *p)
+{
+	clm_lua_hook_drop_all(p);
+	clm_lua_pending_teardown_all(p);
+	for (size_t j = 0; j < p->tool_user_count; j++) {
+		/* The agent can outlive the plugin: take the tool off it
+		 * before its user data goes. */
+		if (!p->tool_users[j]->removed && p->agent != NULL)
+			(void)clm_tool_remove(p->agent, p->tool_users[j]->name);
+		if (!p->dead)
+			luaL_unref(p->L, LUA_REGISTRYINDEX,
+			    p->tool_users[j]->invoke_ref);
+		free(p->tool_users[j]->name);
+		free(p->tool_users[j]);
+	}
+	free(p->tool_users);
+	if (p->L != NULL && !p->dead)
+		lua_close(p->L);
+	free(p->path);
+	free(p);
+}
+
 static int
 load_one_plugin(struct clm_lua_env *env, const char *path)
 {
@@ -1296,10 +1324,9 @@ load_one_plugin(struct clm_lua_env *env, const char *path)
 	if (prc != LUA_OK) {
 		const char *err = lua_tostring(L, -1);
 		clm_debug("lua: error executing %s: %s", path, err ? err : "?");
-		clm_lua_hook_drop_all(plugin);
-		lua_close(L);
-		free(plugin->path);
-		free(plugin);
+		/* The script may have registered tools or started processes
+		 * and timers before it failed. */
+		plugin_free(plugin);
 		return -EINVAL;
 	}
 
@@ -1562,28 +1589,7 @@ clm_lua_env_free(struct clm_lua_env *env)
 	p = TAILQ_FIRST(&env->plugins);
 	while (p != NULL) {
 		tmp = TAILQ_NEXT(p, entry);
-		clm_lua_hook_drop_all(p);
-		clm_lua_pending_teardown_all(p);
-		/* Free tool user structs and unref invoke functions. A dead
-		 * state is left alone: its heap is bounded by mem_limit, and
-		 * touching it after a panic is worse than leaking it. */
-		for (size_t j = 0; j < p->tool_user_count; j++) {
-			/* The agent can outlive the env: take the tool off
-			 * it before its user data goes. */
-			if (!p->tool_users[j]->removed && p->agent != NULL)
-				(void)clm_tool_remove(
-				    p->agent, p->tool_users[j]->name);
-			if (!p->dead)
-				luaL_unref(p->L, LUA_REGISTRYINDEX,
-				    p->tool_users[j]->invoke_ref);
-			free(p->tool_users[j]->name);
-			free(p->tool_users[j]);
-		}
-		free(p->tool_users);
-		if (p->L != NULL && !p->dead)
-			lua_close(p->L);
-		free(p->path);
-		free(p);
+		plugin_free(p);
 		p = tmp;
 	}
 	if (env->tool_config != NULL)
