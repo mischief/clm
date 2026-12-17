@@ -5393,6 +5393,18 @@ test_agent_suite(void *arg)
 {
 	(void)arg;
 	uv_loop_t loop;
+	char logpath[] = "/tmp/clm-agent-log-XXXXXX";
+	static char logbuf[65536];
+	int lfd;
+	FILE *lf;
+
+	/* The log opens on the first clm_debug call, so set it first. */
+	lfd = mkstemp(logpath);
+	CHECK(lfd >= 0, "debug log temp file");
+	if (lfd >= 0) {
+		close(lfd);
+		CHECK(setenv("CLM_DEBUG_LOG", logpath, 1) == 0, "set log");
+	}
 
 	uv_loop_init(&loop);
 	test_text_reply(&loop);
@@ -5488,6 +5500,20 @@ test_agent_suite(void *arg)
 	test_list_dir(&loop);
 	test_anthropic_stream_tool(&loop);
 	uv_loop_close(&loop);
+
+	/* clm_debug wrote time-stamped lines to CLM_DEBUG_LOG. */
+	lf = lfd >= 0 ? fopen(logpath, "r") : NULL;
+	CHECK(lf != NULL, "the debug log exists");
+	if (lf != NULL) {
+		size_t n = fread(logbuf, 1, sizeof(logbuf) - 1, lf);
+
+		logbuf[n] = '\0';
+		fclose(lf);
+		CHECK(strstr(logbuf, "] posting body: {") != NULL,
+		    "requests reach the debug log");
+	}
+	if (lfd >= 0)
+		(void)unlink(logpath);
 
 	return 0;
 }

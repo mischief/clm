@@ -26,6 +26,8 @@ clm.tool_register("fetch_all", {
 		    { ["Content-Type"] = "text/plain" }))
 		local resp, err = http.get("http://127.0.0.1:1/none")
 		out[#out + 1] = (resp == nil and err ~= nil) and "refused" or "?"
+		clm.sleep(10)
+		out[#out + 1] = "slept"
 		ctx:complete(table.concat(out, "|"))
 	end,
 })

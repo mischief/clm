@@ -1504,8 +1504,8 @@ test_http_plugin(void)
 	while (!st.done)
 		uv_run(&loop, UV_RUN_ONCE);
 
-	CHECK(strcmp(st.content, "200:PAGE|201:POSTED|refused") == 0,
-	    "http: get, post and a refused connection reach the tool");
+	CHECK(strcmp(st.content, "200:PAGE|201:POSTED|refused|slept") == 0,
+	    "http: get, post, a refused connection and a sleep");
 	req = canned_request(srv, 1, &len);
 	CHECK(req != NULL && strncmp(req, "GET /page ", 10) == 0 &&
 	        strstr(req, "X-Test: 1\r\n") != NULL,
@@ -1558,6 +1558,84 @@ test_tools_config_merge(void)
 	cJSON_Delete(obj);
 	free(json);
 	clm_lua_cfg_free(lcfg);
+	unlink(path);
+}
+
+static int
+str_cmp(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* Join a NULL-terminated list, sorted, with commas. */
+static void
+join_sorted(char **list, char *out, size_t size)
+{
+	size_t n = 0, i, off = 0;
+
+	out[0] = '\0';
+	if (list == NULL)
+		return;
+	while (list[n] != NULL)
+		n++;
+	qsort((void *)list, n, sizeof(*list), str_cmp);
+	for (i = 0; i < n && off < size; i++) {
+		int w = snprintf(
+		    out + off, size - off, "%s%s", i > 0 ? "," : "", list[i]);
+		if (w < 0)
+			break;
+		off += (size_t)w;
+	}
+}
+
+/*
+ * The config lists its providers, and its models as provider/model specs.
+ * The legacy loader returns the tools table as JSON.
+ */
+static void
+test_cfg_list_names(void)
+{
+	char path[] = "/tmp/clm-names-XXXXXX.lua";
+	const char *src = "return { providers = {\n"
+	                  "  p1 = { url = 'http://a', models = { ['m-a'] = {}, "
+	                  "['m-b'] = {} } },\n"
+	                  "  p2 = { url = 'http://b' } },\n"
+	                  "  tools = { t = { x = 1 } } }\n";
+	struct clm_lua_cfg *lcfg;
+	char **list;
+	char joined[128];
+	char *json;
+	int fd;
+
+	fd = mkstemps(path, 4);
+	CHECK(fd >= 0, "names temp config");
+	if (fd < 0)
+		return;
+	CHECK(write(fd, src, strlen(src)) == (ssize_t)strlen(src),
+	    "names write config");
+	close(fd);
+	lcfg = clm_lua_cfg_load(path, NULL);
+	CHECK(lcfg != NULL, "names config load");
+
+	list = clm_lua_cfg_list_names(lcfg, "providers");
+	join_sorted(list, joined, sizeof(joined));
+	CHECK(strcmp(joined, "p1,p2") == 0, "names: the providers");
+	clm_lua_cfg_free_str_list(list);
+
+	list = clm_lua_cfg_list_names(lcfg, "models");
+	join_sorted(list, joined, sizeof(joined));
+	CHECK(strcmp(joined, "p1/m-a,p1/m-b") == 0,
+	    "names: models as provider/model");
+	clm_lua_cfg_free_str_list(list);
+
+	CHECK(clm_lua_cfg_list_names(lcfg, "agents") == NULL,
+	    "names: a table that is not there lists nothing");
+	clm_lua_cfg_free(lcfg);
+
+	json = clm_lua_load_config(path);
+	CHECK(json != NULL && strstr(json, "\"t\"") != NULL,
+	    "the legacy loader returns the tools table");
+	free(json);
 	unlink(path);
 }
 
@@ -1746,6 +1824,7 @@ test_lua_plugin_suite(void *arg)
 	test_jev_guard();
 	test_http_plugin();
 	test_tools_config_merge();
+	test_cfg_list_names();
 	test_commands();
 
 	return 0;
