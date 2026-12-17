@@ -203,14 +203,22 @@ token_post(const char *url, const char *body, char **access_out,
 			const char *et = NULL, *ed = NULL;
 
 			if (eo != NULL) {
-				et = cJSON_GetStringValue(
-				    cJSON_GetObjectItem(eo, "error"));
+				cJSON *e = cJSON_GetObjectItem(eo, "error");
+
+				et = cJSON_GetStringValue(e);
 				ed = cJSON_GetStringValue(cJSON_GetObjectItem(
 				    eo, "error_description"));
 				if (et == NULL)
 					et = cJSON_GetStringValue(
 					    cJSON_GetObjectItem(
 					        eo, "error_type"));
+				/* Anthropic: {"error":{"type","message"}} */
+				if (et == NULL && cJSON_IsObject(e)) {
+					et = cJSON_GetStringValue(
+					    cJSON_GetObjectItem(e, "type"));
+					ed = cJSON_GetStringValue(
+					    cJSON_GetObjectItem(e, "message"));
+				}
 			}
 			if (et != NULL && et[0] != '\0') {
 				size_t n =
@@ -252,12 +260,21 @@ token_post(const char *url, const char *body, char **access_out,
 	}
 
 	*access_out = strdup(at);
-	if (rt != NULL)
-		*refresh_out = strdup(rt);
-	else
-		*refresh_out = NULL;
+	*refresh_out = rt != NULL ? strdup(rt) : NULL;
 	if (scope_out != NULL)
 		*scope_out = scope ? strdup(scope) : NULL;
+	if (*access_out == NULL || (rt != NULL && *refresh_out == NULL) ||
+	    (scope_out != NULL && scope != NULL && *scope_out == NULL)) {
+		free(*access_out);
+		free(*refresh_out);
+		*access_out = *refresh_out = NULL;
+		if (scope_out != NULL) {
+			free(*scope_out);
+			*scope_out = NULL;
+		}
+		cJSON_Delete(obj);
+		return -1;
+	}
 
 	*expires_in = 0;
 	if (cJSON_IsNumber(cJSON_GetObjectItem(obj, "expires_in")))
@@ -568,6 +585,7 @@ clm_oauth_resolve(
 	const char *cid = client_id ? client_id : CLM_ANTHROPIC_OAUTH_CLIENT_ID;
 	int lk = -1;
 	char *na = NULL, *nr = NULL, *nscope = NULL, *errbody = NULL;
+	autofree char *tried = NULL; /* the refresh token last sent */
 	long ei = 0, rtei = 0;
 	bool retried = false;
 	int rc = -1;
@@ -619,11 +637,22 @@ clm_oauth_resolve(
 			break;
 		}
 
-		if (st.scope != NULL)
-			scope = strdup(st.scope);
-		rc = clm_oauth_refresh(cid, st.refresh_token, st.scope, &na,
-		    &nr, &ei, &rtei, &nscope, &errbody);
-		clm_oauth_store_free(&st);
+		/* The server just refused this token: do not send it again. */
+		if (tried != NULL && strcmp(tried, st.refresh_token) == 0) {
+			clm_oauth_store_free(&st);
+			rc = -1;
+			retried = true;
+		} else {
+			free(tried);
+			tried = strdup(st.refresh_token);
+			free(errbody);
+			errbody = NULL;
+			if (st.scope != NULL)
+				scope = strdup(st.scope);
+			rc = clm_oauth_refresh(cid, st.refresh_token, st.scope,
+			    &na, &nr, &ei, &rtei, &nscope, &errbody);
+			clm_oauth_store_free(&st);
+		}
 
 		if (rc == 0) {
 			if (clm_oauth_store_save(path, cid, na, nr, ei, rtei,
@@ -649,8 +678,6 @@ clm_oauth_resolve(
 		 * loop's fast path uses it; otherwise we report the error. */
 		if (!retried) {
 			retried = true;
-			free(errbody);
-			errbody = NULL;
 			continue;
 		}
 

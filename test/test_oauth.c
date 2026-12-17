@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: ISC
-/* Unit test for the subscription-OAuth crypto helpers and token-store refresh
- * (libclmfront/oauth.c). We include the .c directly to reach its static
- * SHA-256 / base64url / store helpers. Network is never touched: the HTTP
- * transport is swapped for a fake via clm_oauth_test_set_transport (built
- * with -DCLM_OAUTH_TEST). */
+/* Unit test for the subscription-OAuth helpers, login and token refresh
+ * (libclmfront/oauth.c). It includes the .c to reach the static helpers.
+ * The real transport runs once against a local server; after that, the
+ * oauth_http_post pointer sends every request to fake_http_post. */
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include "../libclmfront/oauth.c"
 
@@ -84,6 +87,27 @@ fake_http_post(const char *url, const char *body, int *code, char **resp)
 			    strdup("{\"type\":\"error\",\"error\":{\"type\":"
 			           "\"invalid_grant\",\"message\":\"token "
 			           "rotated\"}}");
+		}
+	} else if (gt_s != NULL && strcmp(gt_s, "authorization_code") == 0) {
+		const char *c =
+		    cJSON_GetStringValue(cJSON_GetObjectItem(obj, "code"));
+		const char *v = cJSON_GetStringValue(
+		    cJSON_GetObjectItem(obj, "code_verifier"));
+		const char *s =
+		    cJSON_GetStringValue(cJSON_GetObjectItem(obj, "state"));
+
+		if (c != NULL && strcmp(c, "GOODCODE") == 0 && v != NULL &&
+		    strcmp(v, "VER") == 0 && s != NULL &&
+		    strcmp(s, "ST") == 0) {
+			*code = 200;
+			*resp = strdup("{\"access_token\":\"XAT\","
+			               "\"refresh_token\":\"XRT\","
+			               "\"expires_in\":3600,"
+			               "\"scope\":\"user:inference\"}");
+		} else {
+			*code = 400;
+			*resp = strdup("{\"error\":\"invalid_grant\","
+			               "\"error_description\":\"bad code\"}");
 		}
 	} else {
 		*code = 400;
@@ -316,13 +340,19 @@ check_resolve_revoked_errors(void)
 	if (rc == 0) {
 		printf("  FAIL revoked refresh should fail\n");
 		fails++;
-	} else if (err == NULL || strstr(err, "re-authorize") == NULL) {
+	} else if (err == NULL || strstr(err, "re-authorize") == NULL ||
+	    strstr(err, "invalid_grant (token rotated)") == NULL) {
 		printf(
 		    "  FAIL revoked refresh error mentions re-authorize: %s\n",
 		    err ? err : "(null)");
 		fails++;
 	} else {
 		printf("  ok revoked refresh reports re-authorize\n");
+	}
+	if (fake_invalid_grant != 1) {
+		printf("  FAIL revoked refresh is tried once, saw %d\n",
+		    fake_invalid_grant);
+		fails++;
 	}
 	free(tok);
 	free(err);
@@ -392,10 +422,171 @@ check_concurrent_resolve(void)
 	free(path);
 }
 
+static void
+check(int ok, const char *what)
+{
+	printf("  %s %s\n", ok ? "ok" : "FAIL", what);
+	if (!ok)
+		fails++;
+}
+
+/* ---- login: code exchange and store ---- */
+
+static void
+check_exchange_and_save(void)
+{
+	char *path = temp_store_path();
+	char *err = NULL;
+	struct clm_oauth_store st;
+	int rc;
+
+	if (path == NULL) {
+		fails++;
+		return;
+	}
+	rc = clm_oauth_exchange_and_save(path, "GOODCODE", "VER", "ST", &err);
+	check(rc == 0 && err == NULL, "exchange and save succeeds");
+	rc = clm_oauth_store_load(path, &st);
+	check(rc == 0 && st.access_token != NULL &&
+	        strcmp(st.access_token, "XAT") == 0 &&
+	        st.refresh_token != NULL &&
+	        strcmp(st.refresh_token, "XRT") == 0,
+	    "exchange writes the token pair to the store");
+	if (rc == 0)
+		clm_oauth_store_free(&st);
+	unlink(path);
+
+	rc = clm_oauth_exchange_and_save(path, "BADCODE", "VER", "ST", &err);
+	check(rc != 0 && err != NULL &&
+	        strcmp(err, "invalid_grant (bad code)") == 0,
+	    "a refused exchange reports the server's error");
+	check(access(path, F_OK) != 0, "a refused exchange writes no store");
+	free(err);
+	unlink(path);
+	free(path);
+}
+
+/* The Anthropic error shape: {"error":{"type","message"}}. */
+static void
+check_error_object(void)
+{
+	char *at = NULL, *rt = NULL, *eb = NULL;
+	long ei, rei;
+	int rc;
+
+	fake_reset();
+	fake_reject_all = 1;
+	rc = token_post("u",
+	    "{\"grant_type\":\"refresh_token\",\"refresh_token\":\"S0\"}", &at,
+	    &rt, &ei, &rei, NULL, &eb);
+	check(rc == -2 && eb != NULL &&
+	        strcmp(eb, "invalid_grant (token rotated)") == 0,
+	    "an error object reads as type (message)");
+	free(eb);
+}
+
+static void
+check_expand(void)
+{
+	char *p;
+
+	setenv("HOME", "/home/test", 1);
+	p = clm_oauth_expand("~/x/y");
+	check(p != NULL && strcmp(p, "/home/test/x/y") == 0,
+	    "expand replaces ~/ with HOME");
+	free(p);
+	p = clm_oauth_expand("/abs");
+	check(p != NULL && strcmp(p, "/abs") == 0, "expand copies other paths");
+	free(p);
+	check(clm_oauth_expand(NULL) == NULL, "expand of NULL is NULL");
+}
+
+/* ---- the real transport, against a local one-shot server ---- */
+
+struct one_shot {
+	int lfd;
+	char req[4096];
+};
+
+static void *
+one_shot_serve(void *arg)
+{
+	struct one_shot *o = arg;
+	static const char reply[] = "HTTP/1.1 200 OK\r\n"
+	                            "Content-Type: application/json\r\n"
+	                            "Content-Length: 11\r\n"
+	                            "Connection: close\r\n\r\n"
+	                            "{\"ok\":true}";
+	size_t len = 0;
+	int fd = accept(o->lfd, NULL, NULL);
+
+	if (fd < 0)
+		return NULL;
+	/* The request is small; read until the body's closing brace. */
+	while (len < sizeof(o->req) - 1) {
+		ssize_t n = read(fd, o->req + len, sizeof(o->req) - 1 - len);
+
+		if (n <= 0)
+			break;
+		len += (size_t)n;
+		o->req[len] = '\0';
+		if (strstr(o->req, "\r\n\r\n") != NULL &&
+		    o->req[len - 1] == '}')
+			break;
+	}
+	if (write(fd, reply, sizeof(reply) - 1) < 0)
+		perror("one_shot write");
+	close(fd);
+	return NULL;
+}
+
+static void
+check_http_post_json(void)
+{
+	struct one_shot o = {0};
+	struct sockaddr_in sa = {0};
+	socklen_t sl = sizeof(sa);
+	pthread_t t;
+	char url[64], *resp = NULL;
+	int code = 0, rc;
+
+	o.lfd = socket(AF_INET, SOCK_STREAM, 0);
+	sa.sin_family = AF_INET;
+	sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	if (o.lfd < 0 || bind(o.lfd, (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+	    listen(o.lfd, 1) != 0 ||
+	    getsockname(o.lfd, (struct sockaddr *)&sa, &sl) != 0) {
+		check(0, "local server starts");
+		return;
+	}
+	(void)snprintf(
+	    url, sizeof(url), "http://127.0.0.1:%d/token", ntohs(sa.sin_port));
+	pthread_create(&t, NULL, one_shot_serve, &o);
+	rc = http_post_json(url, "{\"a\":1}", &code, &resp);
+	pthread_join(t, NULL);
+	close(o.lfd);
+	check(rc == 0 && code == 200 && resp != NULL &&
+	        strcmp(resp, "{\"ok\":true}") == 0,
+	    "http_post_json returns status and body");
+	check(strstr(o.req, "Content-Type: application/json") != NULL &&
+	        strstr(o.req, "anthropic-beta: oauth-") != NULL &&
+	        strstr(o.req, "{\"a\":1}") != NULL,
+	    "http_post_json sends the JSON body and headers");
+	free(resp);
+	resp = NULL;
+	check(http_post_json("http://127.0.0.1:1/", "{}", &code, &resp) == -1 &&
+	        resp == NULL,
+	    "http_post_json fails on a refused connection");
+}
+
 int
 main(void)
 {
+	check_http_post_json();
 	oauth_http_post = fake_http_post;
+	check_exchange_and_save();
+	check_error_object();
+	check_expand();
 	check_sha256();
 	check_b64url();
 	check_pkce();
