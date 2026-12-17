@@ -132,6 +132,8 @@ status_line_for(int status)
 	switch (status) {
 	case 200:
 		return "200 OK";
+	case 201:
+		return "201 Created";
 	case 400:
 		return "400 Bad Request";
 	case 401:

@@ -1444,6 +1444,86 @@ test_jev_guard(void)
 	CHECK(uv_loop_close(&loop) == 0, "guard loop close");
 }
 
+/*
+ * A plugin's http.get and http.post wait on a real server: each sends its
+ * method, path, headers and body, and the reply comes back to the tool. A
+ * request that cannot connect returns an error.
+ */
+static void
+test_http_plugin(void)
+{
+	uv_loop_t loop;
+	struct canned_server *srv;
+	struct clm_host *uv_host = NULL;
+	struct exec_state st = {0};
+	struct clm_agent *agent = NULL;
+	struct clm_lua_env *env = NULL;
+	struct clm_callbacks callbacks = {
+	    .on_tool_result = exec_on_tool_result,
+	    .on_turn_done = exec_on_turn_done,
+	};
+	struct clm_cfg cfg = {
+	    .api_key = "test",
+	    .provider = CLM_PROVIDER_OPENAI,
+	    .model = "test",
+	    .max_iterations = 2,
+	};
+	char url[128], call[512];
+	const char *req;
+	size_t len;
+
+	CHECK(uv_loop_init(&loop) == 0, "http loop init");
+	srv = canned_start(&loop);
+	CHECK(srv != NULL, "http canned server");
+	if (srv == NULL)
+		return;
+	(void)snprintf(url, sizeof(url),
+	    "http://127.0.0.1:%d/v1/chat/completions", canned_port(srv));
+	cfg.base_url = url;
+	CHECK(clm_host_uv_new(&loop, &uv_host) == 0, "http uv host");
+	CHECK(clm_agent_new(&cfg, uv_host, &callbacks, &st, &agent) == 0,
+	    "http agent");
+	CHECK(clm_lua_env_new(agent, &env) == 0, "http lua env");
+	CHECK(clm_lua_load_plugins(env, "test/plugins_http") == 0,
+	    "http plugin loads");
+
+	(void)snprintf(call, sizeof(call),
+	    "{\"choices\":[{\"finish_reason\":\"tool_calls\","
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"\","
+	    "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\","
+	    "\"function\":{\"name\":\"fetch_all\",\"arguments\":"
+	    "\"{\\\"base\\\":\\\"http://127.0.0.1:%d\\\"}\"}}]}}]}",
+	    canned_port(srv));
+	canned_reply(srv, call);
+	canned_reply(srv, "PAGE");
+	canned_reply_status(srv, 201, "POSTED");
+	canned_reply(srv,
+	    "{\"choices\":[{\"finish_reason\":\"stop\","
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}");
+	CHECK(clm_agent_submit(agent, "fetch") == 0, "http submit");
+	while (!st.done)
+		uv_run(&loop, UV_RUN_ONCE);
+
+	CHECK(strcmp(st.content, "200:PAGE|201:POSTED|refused") == 0,
+	    "http: get, post and a refused connection reach the tool");
+	req = canned_request(srv, 1, &len);
+	CHECK(req != NULL && strncmp(req, "GET /page ", 10) == 0 &&
+	        strstr(req, "X-Test: 1\r\n") != NULL,
+	    "http.get sends its path and headers");
+	req = canned_request(srv, 2, &len);
+	CHECK(req != NULL && strncmp(req, "POST /post ", 11) == 0 &&
+	        strstr(req, "Content-Type: text/plain\r\n") != NULL &&
+	        strstr(req, "\r\n\r\nhello") != NULL,
+	    "http.post sends its body and replaces the default type");
+
+	clm_lua_env_free(env);
+	clm_agent_free(agent);
+	clm_host_uv_free(uv_host);
+	canned_stop(srv);
+	uv_run(&loop, UV_RUN_DEFAULT);
+	CHECK(uv_loop_close(&loop) == 0, "http loop close");
+}
+
 /* An agent's tools entry replaces the top-level entry of the same name. */
 static void
 test_tools_config_merge(void)
@@ -1664,6 +1744,7 @@ test_lua_plugin_suite(void *arg)
 	test_exec_and_opt_plugins();
 	test_hook_plugin();
 	test_jev_guard();
+	test_http_plugin();
 	test_tools_config_merge();
 	test_commands();
 

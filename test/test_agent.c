@@ -1921,6 +1921,96 @@ test_tools_unsupported_retry(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/* Run one turn that makes a single call of tool with args. */
+static void
+one_tool_call(
+    uv_loop_t *loop, const char *tool, const char *args, struct tstate *st)
+{
+	struct canned_server *srv;
+
+	memset(st, 0, sizeof(*st));
+	st->loop = loop;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	if (srv == NULL)
+		return;
+	canned_tool_call(srv, tool, args);
+	canned_reply(srv, final_reply);
+	st->agent = make_agent(st, canned_port(srv));
+	CHECK(clm_agent_submit(st->agent, "go") == 0, "submit");
+	run_until_done(st);
+	teardown(st, srv);
+}
+
+/* Create an empty file at dir/name. */
+static void
+touch_in(const char *dir, const char *name)
+{
+	char p[256];
+	FILE *f;
+
+	(void)snprintf(p, sizeof(p), "%s/%s", dir, name);
+	f = fopen(p, "w");
+	CHECK(f != NULL, "create a file");
+	if (f != NULL)
+		fclose(f);
+}
+
+/*
+ * list_dir lists names sorted, marks directories with '/', says when a
+ * directory is empty, expands ~, and fails with the reason otherwise.
+ */
+static void
+test_list_dir(uv_loop_t *loop)
+{
+	struct tstate st;
+	char dir[] = "/tmp/clm_test_XXXXXX";
+	char p[256], args[320];
+	const char *home = getenv("HOME");
+
+	CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+	touch_in(dir, "b.txt");
+	touch_in(dir, "a.txt");
+	(void)snprintf(p, sizeof(p), "%s/sub", dir);
+	CHECK(mkdir(p, 0700) == 0, "mkdir sub");
+
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s\"}", dir);
+	one_tool_call(loop, "list_dir", args, &st);
+	CHECK(st.last_outcome == CLM_TOOL_OK &&
+	        strcmp(st.tool_content, "a.txt\nb.txt\nsub/\n") == 0,
+	    "list_dir: names sorted, directories marked");
+
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s/sub\"}", dir);
+	one_tool_call(loop, "list_dir", args, &st);
+	CHECK(st.last_outcome == CLM_TOOL_OK &&
+	        strcmp(st.tool_content, "(empty)") == 0,
+	    "list_dir: an empty directory says so");
+
+	(void)snprintf(args, sizeof(args), "{\"path\":\"%s/nope\"}", dir);
+	one_tool_call(loop, "list_dir", args, &st);
+	CHECK(st.last_outcome == CLM_TOOL_FAILED &&
+	        strstr(st.tool_content, "cannot open") != NULL,
+	    "list_dir: a missing directory fails with the reason");
+
+	one_tool_call(
+	    loop, "list_dir", "{\"path\":\"~/.clm-test-no-such-dir\"}", &st);
+	CHECK(st.last_outcome == CLM_TOOL_FAILED && home != NULL &&
+	        strstr(st.tool_content, home) != NULL,
+	    "list_dir: ~ expands to the home directory");
+
+	one_tool_call(loop, "list_dir", "[1]", &st);
+	CHECK(st.last_outcome == CLM_TOOL_FAILED &&
+	        strstr(st.tool_content, "invalid arguments") != NULL,
+	    "list_dir: arguments that are not an object fail");
+
+	(void)rmdir(p);
+	(void)snprintf(p, sizeof(p), "%s/a.txt", dir);
+	(void)unlink(p);
+	(void)snprintf(p, sizeof(p), "%s/b.txt", dir);
+	(void)unlink(p);
+	(void)rmdir(dir);
+}
+
 /* (c) Real write_file then read_file builtins against a temp sandbox. */
 static void
 test_file_tools(uv_loop_t *loop)
@@ -3609,8 +3699,94 @@ test_anthropic_empty_after_tool(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
-/* (g4) Anthropic streaming: text deltas, a tool_use block assembled across
- * content_block_start/content_block_delta events, and message_delta usage. */
+/*
+ * Anthropic streaming of a tool call: content_block_start names the tool,
+ * input_json_delta events carry its input in pieces, and a thinking_delta
+ * reaches on_reasoning. The pieces join into one call that runs.
+ */
+static void
+test_anthropic_stream_tool(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	char dir[] = "/tmp/clm_test_XXXXXX";
+	char body[2048];
+	const char *req;
+	size_t len;
+
+	CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+	touch_in(dir, "only.txt");
+	st.loop = loop;
+	st.stream = 1;
+	st.provider = CLM_PROVIDER_ANTHROPIC;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	if (srv == NULL)
+		return;
+
+	(void)snprintf(body, sizeof(body),
+	    "event: message_start\n"
+	    "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\","
+	    "\"usage\":{\"input_tokens\":9}}}\n\n"
+	    "event: content_block_start\n"
+	    "data: {\"type\":\"content_block_start\",\"index\":0,"
+	    "\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+	    "event: content_block_delta\n"
+	    "data: {\"type\":\"content_block_delta\",\"index\":0,"
+	    "\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"look\"}}\n\n"
+	    "event: content_block_start\n"
+	    "data: {\"type\":\"content_block_start\",\"index\":1,"
+	    "\"content_block\":{\"type\":\"tool_use\",\"id\":\"tu_1\","
+	    "\"name\":\"list_dir\",\"input\":{}}}\n\n"
+	    "event: content_block_delta\n"
+	    "data: {\"type\":\"content_block_delta\",\"index\":1,"
+	    "\"delta\":{\"type\":\"input_json_delta\","
+	    "\"partial_json\":\"{\\\"pa\"}}\n\n"
+	    "event: content_block_delta\n"
+	    "data: {\"type\":\"content_block_delta\",\"index\":1,"
+	    "\"delta\":{\"type\":\"input_json_delta\","
+	    "\"partial_json\":\"th\\\":\\\"%s\\\"}\"}}\n\n"
+	    "event: content_block_stop\n"
+	    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"
+	    "event: message_delta\n"
+	    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":"
+	    "\"tool_use\"},\"usage\":{\"output_tokens\":5}}\n\n"
+	    "event: message_stop\n"
+	    "data: {\"type\":\"message_stop\"}\n\n",
+	    dir);
+	canned_reply(srv, body);
+	canned_reply(srv,
+	    "event: content_block_delta\n"
+	    "data: {\"type\":\"content_block_delta\",\"index\":0,"
+	    "\"delta\":{\"type\":\"text_delta\",\"text\":\"done\"}}\n\n"
+	    "event: message_delta\n"
+	    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":"
+	    "\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"
+	    "event: message_stop\n"
+	    "data: {\"type\":\"message_stop\"}\n\n");
+
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_submit(st.agent, "list it") == 0, "submit");
+	run_until_done(&st);
+
+	CHECK(st.turn_status == 0, "stream tool: turn ok");
+	CHECK(strstr(st.reasoning, "look") != NULL,
+	    "stream tool: thinking_delta reaches on_reasoning");
+	CHECK(st.tool_results == 1 && st.last_outcome == CLM_TOOL_OK &&
+	        strcmp(st.tool_content, "only.txt\n") == 0,
+	    "stream tool: the input pieces join into one call");
+	req = canned_request(srv, 1, &len);
+	CHECK(req != NULL && strstr(req, "\"tool_use_id\":\"tu_1\"") != NULL,
+	    "stream tool: the result goes back under the call's id");
+	CHECK(strstr(st.assistant, "done") != NULL, "stream tool: final text");
+
+	teardown(&st, srv);
+	(void)snprintf(body, sizeof(body), "%s/only.txt", dir);
+	(void)unlink(body);
+	(void)rmdir(dir);
+}
+
+/* (g4) Anthropic streaming: text deltas and message_delta usage. */
 static void
 test_anthropic_stream(uv_loop_t *loop)
 {
@@ -5092,6 +5268,126 @@ test_agent_free_during_request(uv_loop_t *loop)
 	uv_run(loop, UV_RUN_DEFAULT);
 }
 
+/* What a model listing answered: ids joined by commas, or the error. */
+struct models_seen {
+	int done;
+	char ids[128];
+	char err[128];
+};
+
+static void
+on_models_ok(char **ids, void *user)
+{
+	struct models_seen *m = user;
+	size_t i, off = 0;
+
+	for (i = 0; ids[i] != NULL && off < sizeof(m->ids); i++) {
+		int n = snprintf(m->ids + off, sizeof(m->ids) - off, "%s%s",
+		    i > 0 ? "," : "", ids[i]);
+		if (n < 0)
+			break;
+		off += (size_t)n;
+	}
+	m->done++;
+}
+
+static void
+on_models_err(const char *msg, void *user)
+{
+	struct models_seen *m = user;
+
+	(void)snprintf(m->err, sizeof(m->err), "%s", msg);
+	m->done++;
+}
+
+/* Start a listing, by probe when url is set, and run until it answers. */
+static void
+list_models_once(struct tstate *st, const char *url, struct models_seen *m)
+{
+	int r;
+
+	memset(m, 0, sizeof(*m));
+	if (url == NULL)
+		r = clm_agent_list_models(
+		    st->agent, on_models_ok, on_models_err, m);
+	else
+		r = clm_agent_probe_models(st->agent, url,
+		    CLM_PROVIDER_ANTHROPIC, "k-123", on_models_ok,
+		    on_models_err, m);
+	CHECK(r == 0, "model listing starts");
+	while (r == 0 && m->done == 0)
+		uv_run(st->loop, UV_RUN_ONCE);
+}
+
+/*
+ * Model listing answers through exactly one callback: the ids of a
+ * catalog, or why there are none. A probe of another endpoint uses that
+ * endpoint's own auth.
+ */
+static void
+test_list_models(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct models_seen m;
+	const char *req;
+	char url[128];
+	size_t len;
+	int port;
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	if (srv == NULL)
+		return;
+	port = canned_port(srv);
+	st.agent = make_agent(&st, port);
+
+	canned_reply(srv, "{\"data\":[{\"id\":\"m-a\"},{\"id\":\"m-b\"}]}");
+	list_models_once(&st, NULL, &m);
+	CHECK(m.done == 1 && strcmp(m.ids, "m-a,m-b") == 0,
+	    "a catalog lists its ids in order");
+	req = canned_request(srv, 0, &len);
+	CHECK(req != NULL && strncmp(req, "GET /v1/models ", 15) == 0,
+	    "the listing is a GET of the models url");
+
+	canned_reply_status(srv, 500, "{}");
+	list_models_once(&st, NULL, &m);
+	CHECK(m.done == 1 && strcmp(m.err, "HTTP 500") == 0,
+	    "an error status is reported");
+
+	canned_reply(srv, "{\"object\":\"list\"}");
+	list_models_once(&st, NULL, &m);
+	CHECK(m.done == 1 &&
+	        strncmp(m.err, "unexpected response shape",
+	            strlen("unexpected response shape")) == 0,
+	    "a body without data[] is reported");
+
+	canned_reply(srv, "{\"data\":[{\"id\":\"claude-x\"}]}");
+	(void)snprintf(
+	    url, sizeof(url), "http://127.0.0.1:%d/v1/messages", port);
+	list_models_once(&st, url, &m);
+	CHECK(m.done == 1 && strcmp(m.ids, "claude-x") == 0,
+	    "a probe lists another endpoint's catalog");
+	req = canned_request(srv, 3, &len);
+	CHECK(req != NULL && strncmp(req, "GET /v1/models ", 15) == 0 &&
+	        strstr(req, "x-api-key: k-123") != NULL,
+	    "a probe sends that provider's auth");
+
+	/* Nothing listens on the port once the server is gone. */
+	clm_agent_free(st.agent);
+	clm_host_uv_free(st.host);
+	canned_stop(srv);
+	uv_run(loop, UV_RUN_DEFAULT);
+	st.agent = make_agent(&st, port);
+	list_models_once(&st, NULL, &m);
+	CHECK(m.done == 1 && m.err[0] != '\0' && m.ids[0] == '\0',
+	    "an unreachable server is reported");
+	clm_agent_free(st.agent);
+	clm_host_uv_free(st.host);
+	uv_run(loop, UV_RUN_DEFAULT);
+}
+
 static int
 test_agent_suite(void *arg)
 {
@@ -5188,6 +5484,9 @@ test_agent_suite(void *arg)
 	test_prompt_parts(&loop);
 	test_output_cap_utf8(&loop);
 	test_output_cut_tokens(&loop);
+	test_list_models(&loop);
+	test_list_dir(&loop);
+	test_anthropic_stream_tool(&loop);
 	uv_loop_close(&loop);
 
 	return 0;
