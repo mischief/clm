@@ -74,11 +74,17 @@
 
 /* ---- UI model mutation (called from libclm callbacks; keep cheap) ---- */
 
+static void flush_peer_held(struct ui *u);
+
 void
 ui_push(struct ui *u, enum ui_style style, const char *text)
 {
 	if (text == NULL || *text == '\0')
 		return;
+	/* Anything but reply text ends the reply: show held peer messages
+	 * first. The newline that ends a turn is flushed by cb_turn_done. */
+	if (u->npeer_held > 0 && style != ST_ASSIST && style != ST_NORMAL)
+		flush_peer_held(u);
 
 	/* A markdown reparse (gen bump) only makes sense at a line boundary --
 	 * a partial trailing line ("**bol", an unfinished table row) must not
@@ -674,6 +680,7 @@ cb_turn_done(int status, void *user)
 		ui_push(u, ST_ASSIST, "\n");
 	else
 		ui_push(u, ST_NORMAL, "\n");
+	flush_peer_held(u);
 	if (u->compacting) {
 		u->compacting = false;
 		if (status == 0)
@@ -1117,9 +1124,49 @@ cb_peer_message(
 
 	(void)snprintf(head, sizeof(head), "\npeer %s (%s)> ",
 	    n > 8 ? from + n - 8 : from, name != NULL ? name : "?");
+	/* Inside a streaming reply, the message would cut the reply's
+	 * markdown in two. Hold it until the reply ends. */
+	if (u->busy && u->nsegs > 0 &&
+	    u->segs[u->nsegs - 1].style == ST_ASSIST) {
+		char **p =
+		    realloc(u->peer_held, (u->npeer_held + 2) * sizeof(*p));
+		char *h = strdup(head), *t = strdup(text);
+
+		if (p != NULL)
+			u->peer_held = p;
+		if (p != NULL && h != NULL && t != NULL) {
+			p[u->npeer_held++] = h;
+			p[u->npeer_held++] = t;
+			return;
+		}
+		free(h);
+		free(t);
+	}
 	ui_push(u, ST_META, head);
 	ui_push(u, ST_USER, text);
 	ui_push(u, ST_USER, "\n");
+	u->dirty = true;
+}
+
+/* Show the peer messages held while a reply streamed. */
+static void
+flush_peer_held(struct ui *u)
+{
+	char **held = u->peer_held;
+	size_t n = u->npeer_held;
+
+	if (n == 0)
+		return;
+	u->peer_held = NULL;
+	u->npeer_held = 0;
+	for (size_t i = 0; i + 1 < n; i += 2) {
+		ui_push(u, ST_META, held[i]);
+		ui_push(u, ST_USER, held[i + 1]);
+		ui_push(u, ST_USER, "\n");
+	}
+	for (size_t i = 0; i < n; i++)
+		free(held[i]);
+	free(held);
 	u->dirty = true;
 }
 
@@ -5720,6 +5767,9 @@ tui_run(const struct clm_cfg *cfg, const char *plugin_dir,
 	for (size_t i = 0; i < u->nsegs; i++)
 		free(u->segs[i].text);
 	free(u->segs);
+	for (size_t i = 0; i < u->npeer_held; i++)
+		free(u->peer_held[i]);
+	free(u->peer_held);
 	free((void *)u->perm_queue);
 	free(u->plugin_confirm);
 	clm_lua_cfg_free_str_list(u->opt_owned);

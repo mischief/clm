@@ -218,6 +218,10 @@ struct ui {
 	int spinner;
 	bool busy;           /* a turn is in flight */
 	bool started_assist; /* assistant text seen this turn */
+	/* Peer messages that came while a reply streamed: head, text pairs,
+	 * shown once the reply ends. See cb_peer_message. */
+	char **peer_held;
+	size_t npeer_held;
 	enum clm_agent_state
 	    prev_state; /* track transitions for steering injection */
 

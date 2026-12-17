@@ -1780,6 +1780,34 @@ tests.pipe = function(url)
 	    "pipe: the lines go to the model in order")
 end
 
+tests.peer_midstream = function(url)
+	-- A peer message that arrives while a reply streams shows after the
+	-- reply, so it does not cut the reply's markdown in two.
+	local run = STATE_HOME .. "/run-mid"
+
+	sys.mkdir(run)
+	sys.setenv("XDG_RUNTIME_DIR", run)
+	local t = driver.new(BIN, url, { rows = 40, cols = 100 })
+	t:wait_for("online", 8)
+	local id = nil
+	for _, ln in ipairs(t:lines()) do
+		id = ln:match("^ (%x%x%x%x%x%x%x%x) ") or id
+	end
+	must(id ~= nil, "peer_midstream: no short id on screen")
+	t:send("slowtest\r")
+	must(t:wait_for("Colour", 10), "peer_midstream: the table never began")
+	local code = sys.run({ BIN, "peer", "send", id, "midmark" }, {})
+	check(code == 0, "peer_midstream: clm peer send delivers")
+	check(t:wait_for("midmark", 10), "peer_midstream: the message shows")
+	wait_idle(t)
+	local txt = t:text()
+	check(not has(txt, "| Yellow |") and not has(txt, "| Red |"),
+	    "peer_midstream: the table renders whole, with no raw row")
+	local y, m = at(txt, "Yellow"), at(txt, "midmark")
+	check(y and m and y < m, "peer_midstream: the message follows the reply")
+	t:close()
+end
+
 -- The order tests run in when none are named.
 local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"scroll_stable", "end_key", "resize", "margin", "editing", "history",
@@ -1790,7 +1818,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"agent_switch",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
-	"mcp_spawn_fail", "pipe" }
+	"mcp_spawn_fail", "pipe", "peer_midstream" }
 
 local selected = {}
 for i = 1, #arg do
