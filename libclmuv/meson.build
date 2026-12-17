@@ -120,6 +120,8 @@ clm_uv_lib = static_library('clmuv', clmuv_src,
   link_whole: clm_proc_lib,
   install: true,
 )
+install_headers('../include/clm/host_uv.h', '../include/clm/mcp.h',
+  '../include/clm/peer.h', subdir: 'clm')
 
 # Consumers link the uv layer plus the core it calls into.
 clmuv_dep = declare_dependency(

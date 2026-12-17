@@ -11,6 +11,7 @@ clm_session_lib = static_library('clmsession', clmsession_src,
   include_directories: [clm_lib_inc, clm_inc],
   install: true,
 )
+install_headers('../include/clm/session.h', subdir: 'clm')
 
 clmsession_dep = declare_dependency(
   link_with: clm_session_lib,

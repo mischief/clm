@@ -17,6 +17,7 @@ if lua_dep.found()
     include_directories: [clm_lib_inc, clm_inc],
     install: true,
   )
+  install_headers('../include/clm/lua_plugin.h', subdir: 'clm')
 
   clmlua_dep = declare_dependency(
     link_with: clm_lua_lib,

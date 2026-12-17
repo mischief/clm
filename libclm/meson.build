@@ -66,3 +66,20 @@ clm_dep = declare_dependency(
   include_directories: include_directories('..', '../include'),
   dependencies: clm_core_deps,
 )
+
+# The public headers, as <clm/...>. The rest of include/clm is internal.
+# Each library installs the headers of its own API.
+install_headers(
+  '../include/clm/clm.h',
+  '../include/clm/clm_export.h',
+  '../include/clm/compress.h',
+  '../include/clm/history.h',
+  '../include/clm/host.h',
+  '../include/clm/http.h',
+  subdir: 'clm',
+)
+import('pkgconfig').generate(clm_lib,
+  name: 'clm',
+  description: 'Embeddable LLM agent library',
+  requires: ['libcjson'],
+)
