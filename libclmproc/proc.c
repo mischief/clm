@@ -35,14 +35,10 @@ struct clm_proc {
 uint64_t
 clm_proc_grace_ms(void)
 {
-	static uint64_t ms;
-	static bool init;
+	uint64_t ms = PROC_GRACE_DEFAULT;
 	const char *e;
 
-	if (init)
-		return ms;
-	init = true;
-	ms = PROC_GRACE_DEFAULT;
+	/* Read on every call: a kill is rare, and a test may change it. */
 	e = getenv("CLM_SHELL_KILL_GRACE_MS");
 	if (e != NULL) {
 		char *end;

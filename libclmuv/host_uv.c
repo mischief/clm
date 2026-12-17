@@ -17,6 +17,7 @@
 #include "clm/host.h"
 #include "clm/host_uv.h"
 #include "clm/http_async.h"
+#include "proc.h"
 #include "banned.h"
 
 /*
@@ -248,9 +249,6 @@ host_uv_timer_cancel(struct clm_timer *tm)
 /* Processes                                                           */
 /* ------------------------------------------------------------------ */
 
-/* Grace after the SIGTERM of proc_detach before SIGKILL. */
-#define HOST_UV_KILL_GRACE_MS 5000
-
 struct clm_proc {
 	uv_process_t proc;
 	uv_pipe_t in, out, err;
@@ -473,7 +471,7 @@ host_uv_proc_detach(struct clm_proc *p)
 	if (!p->exited) {
 		host_uv_proc_kill(p, SIGTERM);
 		uv_timer_start(
-		    &p->grace, host_uv_proc_grace, HOST_UV_KILL_GRACE_MS, 0);
+		    &p->grace, host_uv_proc_grace, clm_proc_grace_ms(), 0);
 	}
 	host_uv_proc_settle(p);
 }
