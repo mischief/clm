@@ -1637,6 +1637,99 @@ compact_rl_retry(struct clm_agent *agent, const char *advice)
 	return true;
 }
 
+/* Append the string field `key` of obj to a buffer. */
+static void
+sse_take(cJSON *obj, const char *key, char **buf, size_t *len, size_t *cap)
+{
+	const char *s =
+	    cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(obj, key));
+
+	if (s != NULL)
+		(void)sb_append(buf, len, cap, s, strlen(s));
+}
+
+/*
+ * Fold a streamed (SSE) compaction reply into the canonical non-streamed
+ * shape: choices[0].message.content and .reasoning_content, finish_reason,
+ * and error.message. Returns NULL when body is not an event stream.
+ */
+static cJSON *
+compact_sse_fold(struct clm_agent *agent, const char *body)
+{
+	const struct clm_provider_ops *ops =
+	    clm_provider_ops_get(agent->llm->provider);
+	autofree char *text = NULL, *think = NULL, *finish = NULL;
+	autofree char *err = NULL;
+	size_t tl = 0, tc = 0, rl = 0, rc = 0;
+	void *pstate = NULL;
+	cJSON *out, *choices, *choice, *msg;
+	const char *p;
+
+	if (strncmp(body, "data:", 5) != 0 && strncmp(body, "event:", 6) != 0 &&
+	    strstr(body, "\ndata:") == NULL)
+		return NULL;
+	for (p = body; *p != '\0';) {
+		const char *eol = strchr(p, '\n');
+		size_t n = eol != NULL ? (size_t)(eol - p) : strlen(p);
+		autofree char *line = strndup(p, n);
+		const char *payload, *f;
+		cJSON *obj, *c, *d;
+
+		p += n + (eol != NULL);
+		if (line == NULL || strncmp(line, "data:", 5) != 0)
+			continue;
+		if (n > 0 && line[n - 1] == '\r')
+			line[n - 1] = '\0';
+		payload = line + 5;
+		while (*payload == ' ')
+			payload++;
+		obj = cJSON_Parse(payload);
+		if (obj == NULL)
+			continue;
+		if (err == NULL && stream_error_message(obj) != NULL)
+			err = strdup(stream_error_message(obj));
+		if (ops->normalize_stream_event != NULL) {
+			cJSON *norm = ops->normalize_stream_event(obj, &pstate);
+
+			cJSON_Delete(obj);
+			obj = norm;
+		}
+		c = cJSON_GetObjectItemCaseSensitive(obj, "choices");
+		c = cJSON_GetArrayItem(c, 0);
+		d = cJSON_GetObjectItemCaseSensitive(c, "delta");
+		sse_take(d, "content", &text, &tl, &tc);
+		sse_take(d, "reasoning_content", &think, &rl, &rc);
+		sse_take(d, "reasoning", &think, &rl, &rc);
+		f = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(c, "finish_reason"));
+		if (f != NULL) {
+			free(finish);
+			finish = strdup(f);
+		}
+		cJSON_Delete(obj);
+	}
+	free(pstate);
+
+	out = cJSON_CreateObject();
+	choices = cJSON_AddArrayToObject(out, "choices");
+	choice = cJSON_CreateObject();
+	if (!cJSON_AddItemToArray(choices, choice)) {
+		cJSON_Delete(choice);
+		cJSON_Delete(out);
+		return NULL;
+	}
+	msg = cJSON_AddObjectToObject(choice, "message");
+	cJSON_AddStringToObject(msg, "content", text != NULL ? text : "");
+	if (think != NULL)
+		cJSON_AddStringToObject(msg, "reasoning_content", think);
+	if (finish != NULL)
+		cJSON_AddStringToObject(choice, "finish_reason", finish);
+	if (err != NULL)
+		cJSON_AddStringToObject(
+		    cJSON_AddObjectToObject(out, "error"), "message", err);
+	return out;
+}
+
 static void
 compact_success_cb(struct clm_http_response *resp, void *user)
 {
@@ -1693,17 +1786,18 @@ compact_success_cb(struct clm_http_response *resp, void *user)
 		agent_fail(agent, detail, -EIO);
 		return;
 	}
-	parsed = cJSON_Parse(resp->body);
 	clm_debug("compact response body: %s", resp->body);
-	clm_http_response_free(resp);
-
-	if (parsed != NULL) {
+	/* A server may answer a streamed request with plain JSON. */
+	parsed = compact_sse_fold(agent, resp->body);
+	if (parsed == NULL) {
 		const struct clm_provider_ops *ops =
 		    clm_provider_ops_get(agent->llm->provider);
 
-		if (ops->normalize_response != NULL)
+		parsed = cJSON_Parse(resp->body);
+		if (parsed != NULL && ops->normalize_response != NULL)
 			parsed = ops->normalize_response(parsed);
 	}
+	clm_http_response_free(resp);
 
 	summary = parsed ? extract_message_content(parsed) : NULL;
 	if (summary == NULL || summary[0] == '\0') {
@@ -1931,7 +2025,9 @@ compact_build(struct clm_agent *agent, const char *effort)
 	agent->llm->prev_response_id = NULL;
 	session_effort = agent->llm->effort;
 	agent->llm->effort = (char *)effort; /* borrowed for this build only */
-	req = ops->build_request(agent->llm, messages, tools, false);
+	/* Streamed, so each token resets the client's stall timer. The body
+	 * still arrives whole; compact_sse_fold reads it. */
+	req = ops->build_request(agent->llm, messages, tools, agent->stream);
 	agent->llm->effort = session_effort;
 	if (req == NULL)
 		return -ENOMEM;

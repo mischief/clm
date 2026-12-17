@@ -1410,12 +1410,16 @@ test_autocompact_mid_chain_responses_stream(uv_loop_t *loop)
 	    "{\"id\":\"resp_c1\",\"status\":\"completed\","
 	    "\"usage\":{\"input_tokens\":99000,\"output_tokens\":2000}}}\n\n"
 	    "data: [DONE]\n\n");
-	/* (2) The compaction summary. Compaction never streams, whatever the
-	 * session does, so this one is a whole response. */
+	/* (2) The compaction summary, streamed like the session, in two
+	 * pieces. */
 	canned_reply(srv,
-	    "{\"id\":\"resp_c2\",\"status\":\"completed\",\"output\":"
-	    "[{\"type\":\"message\",\"content\":[{\"type\":"
-	    "\"output_text\",\"text\":\"SUMMARY\"}]}]}");
+	    "data: {\"type\":\"response.output_text.delta\","
+	    "\"delta\":\"STREAMED SUM\"}\n\n"
+	    "data: {\"type\":\"response.output_text.delta\","
+	    "\"delta\":\"MARY\"}\n\n"
+	    "data: {\"type\":\"response.completed\",\"response\":"
+	    "{\"id\":\"resp_c2\",\"status\":\"completed\"}}\n\n"
+	    "data: [DONE]\n\n");
 	/* (3) The resumed chain's own next call. */
 	canned_reply(srv,
 	    "data: {\"type\":\"response.output_text.delta\","
@@ -1440,10 +1444,15 @@ test_autocompact_mid_chain_responses_stream(uv_loop_t *loop)
 	    "streamed mid-chain compact: tool call, compaction, resumed call");
 	CHECK(strstr(st.assistant, "done") != NULL,
 	    "streamed mid-chain compact: the resumed chain answers");
+	req = canned_request(srv, 1, NULL);
+	CHECK(req != NULL && strstr(req, "\"stream\":true") != NULL,
+	    "streamed mid-chain compact: the compaction streams too");
 	req = canned_last_request(srv);
 	CHECK(req != NULL && strstr(req, "previous_response_id") == NULL,
 	    "streamed mid-chain compact: the rewritten history drops the "
 	    "chain");
+	CHECK(req != NULL && strstr(req, "STREAMED SUMMARY") != NULL,
+	    "streamed mid-chain compact: the pieces join into the summary");
 
 	teardown(&st, srv);
 }
@@ -1780,6 +1789,8 @@ test_compact_cap(uv_loop_t *loop)
 	compact_turns(&st, srv);
 	CHECK(
 	    !last_has(srv, "\"max_tokens\""), "compact cap: turns have no cap");
+	CHECK(clm_agent_set_compact_effort(st.agent, "none") == 0,
+	    "compact cap: set none");
 	canned_reply(srv, summary);
 	CHECK(clm_agent_compact(st.agent) == 0, "compact cap: accepted");
 	run_until_done(&st);
