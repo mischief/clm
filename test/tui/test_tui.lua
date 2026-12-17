@@ -1757,6 +1757,29 @@ tests.agent_switch = function(url)
 	check(socks() == 0, "agent_switch: the socket goes when the agent does")
 end
 
+tests.pipe = function(url)
+	-- Piped stdin: every line runs as its own turn, in order, and EOF
+	-- waits for the last turn instead of cancelling it.
+	local reqlog = STATE_HOME .. "/pipe-requests.jsonl"
+
+	mock.request_log(reqlog)
+	local code, out = run_both({ "/bin/sh", "-c",
+	    'printf "pipe one\\npipe two\\npipe three" | ' ..
+	    'exec "$0" -u "$1" -m mock-model', BIN, url },
+	    { XDG_CONFIG_HOME = driver.TEST_DIR .. "/config",
+	      XDG_STATE_HOME = STATE_HOME,
+	      XDG_CACHE_HOME = STATE_HOME .. "/cache" })
+	mock.request_log(nil)
+	check(code == 0 and not has(out, "error"),
+	    "pipe: exits 0 with no error")
+	check(count(out, "Yellow") == 3, "pipe: each of three lines gets a reply")
+	local log = read_file(reqlog) or ""
+	local a, b, c = at(log, "pipe one"), at(log, "pipe two"),
+	    at(log, "pipe three")
+	check(a and b and c and a < b and b < c,
+	    "pipe: the lines go to the model in order")
+end
+
 -- The order tests run in when none are named.
 local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"scroll_stable", "end_key", "resize", "margin", "editing", "history",
@@ -1767,7 +1790,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"agent_switch",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
-	"mcp_spawn_fail" }
+	"mcp_spawn_fail", "pipe" }
 
 local selected = {}
 for i = 1, #arg do

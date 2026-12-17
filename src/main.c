@@ -167,9 +167,13 @@ struct cli_state {
 	struct clm_lua_cfg *lua_cfg;
 	struct clm_session *session; /* daemon -r ID only; NULL otherwise */
 	uv_pipe_t stdin_pipe;
+	uv_timer_t pump_timer; /* submits the next queued line */
 	uv_signal_t sigint, sigterm;
 	char prompt_line[1024];
-	size_t prompt_len;
+	char *inbuf; /* piped stdin read but not yet submitted */
+	size_t inlen, incap;
+	int in_eof;
+	int piped; /* stdin is a pipe or socket, read by on_stdin_read */
 	int oneshot;
 	int daemon;
 	int batch;
@@ -181,6 +185,8 @@ struct cli_state {
 	int turn_done;
 	int turn_status;
 };
+
+static void on_pump_timer(uv_timer_t *t);
 
 static void
 cb_mcp_status(const char *msg, bool error, void *user)
@@ -466,6 +472,10 @@ cb_turn_done(int status, void *user)
 	clm_dprintf(STDOUT_FILENO, "\nuser> ");
 	/* The user's Enter ends the prompt line. */
 	state->midline[STDOUT_FILENO] = 0;
+	/* Submit the next line from the loop, not from here: the agent
+	 * submits its own queued notice after this callback. */
+	if (state->piped)
+		uv_timer_start(&state->pump_timer, on_pump_timer, 0, 0);
 }
 
 /*
@@ -611,69 +621,107 @@ on_stdin_close(uv_handle_t *handle)
 	uv_stop(state->loop);
 }
 
+static bool
+agent_running(struct clm_agent *agent)
+{
+	enum clm_agent_state st = clm_agent_get_state(agent);
+
+	return st == CLM_STATE_THINKING || st == CLM_STATE_CALLING_TOOL ||
+	    st == CLM_STATE_RATE_LIMITED;
+}
+
+/*
+ * Submit the next queued line of piped stdin if the agent is idle. At EOF,
+ * a last line without a newline counts. Once the queue is empty at EOF and
+ * no turn runs, close stdin, which stops the loop.
+ */
+static void
+pump_stdin(struct cli_state *state)
+{
+	uv_handle_t *in = (uv_handle_t *)&state->stdin_pipe;
+
+	while (!uv_is_closing(in) && !agent_running(state->fa.agent)) {
+		char *nl = state->inlen > 0
+		    ? memchr(state->inbuf, '\n', state->inlen)
+		    : NULL;
+		size_t len, used;
+
+		if (nl != NULL) {
+			len = (size_t)(nl - state->inbuf);
+			used = len + 1;
+		} else if (state->in_eof) {
+			len = used = state->inlen;
+		} else {
+			return;
+		}
+		if (used == 0) {
+			clm_dprintf(STDOUT_FILENO, "\n");
+			uv_close(in, on_stdin_close);
+			return;
+		}
+		if (len > 0 && state->inbuf[len - 1] == '\r')
+			len--;
+		state->inbuf[len] = '\0';
+
+		if (strcmp(state->inbuf, "quit") == 0 ||
+		    strcmp(state->inbuf, "exit") == 0) {
+			state->inlen = 0;
+			state->in_eof = 1;
+			continue;
+		}
+		if (len > 0 &&
+		    clm_agent_submit(state->fa.agent, state->inbuf) < 0)
+			clm_dprintf(STDERR_FILENO, "error: %s\n",
+			    clm_agent_get_last_error(state->fa.agent));
+		memmove(state->inbuf, state->inbuf + used, state->inlen - used);
+		state->inlen -= used;
+	}
+}
+
+static void
+on_pump_timer(uv_timer_t *t)
+{
+	pump_stdin((struct cli_state *)t->data);
+}
+
 static void
 on_stdin_read(uv_stream_t *stream, ssize_t n_read, const uv_buf_t *buf)
 {
 	struct cli_state *state = (struct cli_state *)stream->data;
 
-	if (n_read < 0) {
-		if (n_read == UV_ENOBUFS)
-			return;
-		if (n_read == UV_EOF) {
-			free(buf->base);
-			clm_dprintf(STDOUT_FILENO, "\n");
-			uv_close((uv_handle_t *)stream, on_stdin_close);
-			return;
-		}
+	if (n_read == UV_EOF) {
+		state->in_eof = 1;
+	} else if (n_read < 0) {
 		clm_dprintf(
 		    STDERR_FILENO, "read error: %s\n", uv_err_name(n_read));
-		uv_close((uv_handle_t *)stream, on_stdin_close);
-		return;
-	}
+		state->in_eof = 1;
+	} else if (n_read > 0) {
+		size_t need = state->inlen + (size_t)n_read + 1;
 
-	if (n_read == 0) {
-		free(buf->base);
-		return;
-	}
+		if (need > state->incap) {
+			size_t cap = state->incap ? state->incap : 4096;
+			char *p;
 
-	for (ssize_t i = 0; i < n_read; i++) {
-		if (state->prompt_len < sizeof(state->prompt_line) - 1) {
-			state->prompt_line[state->prompt_len++] = buf->base[i];
-		}
-		if (buf->base[i] == '\n' || buf->base[i] == '\r') {
-			if (state->prompt_len > 0 &&
-			    state->prompt_line[state->prompt_len - 1] == '\r')
-				state->prompt_len--;
-			if (state->prompt_len > 0 &&
-			    state->prompt_line[state->prompt_len - 1] == '\n')
-				state->prompt_len--;
-			state->prompt_line[state->prompt_len] = '\0';
-
-			if (state->prompt_len > 0) {
-				if (strcmp(state->prompt_line, "quit") == 0 ||
-				    strcmp(state->prompt_line, "exit") == 0) {
-					free(buf->base);
-					uv_close((uv_handle_t *)stream,
-					    on_stdin_close);
-					return;
-				}
-
-				int r = clm_agent_submit(
-				    state->fa.agent, state->prompt_line);
-				if (r < 0) {
-					clm_dprintf(STDERR_FILENO,
-					    "error: %s\n",
-					    clm_agent_get_last_error(
-					        state->fa.agent));
-				}
+			while (cap < need)
+				cap *= 2;
+			p = realloc(state->inbuf, cap);
+			if (p == NULL) {
+				clm_dprintf(
+				    STDERR_FILENO, "error: out of memory\n");
+				free(buf->base);
+				uv_close((uv_handle_t *)stream, on_stdin_close);
+				return;
 			}
-
-			state->prompt_len = 0;
-			break;
+			state->inbuf = p;
+			state->incap = cap;
 		}
+		memcpy(state->inbuf + state->inlen, buf->base, (size_t)n_read);
+		state->inlen += (size_t)n_read;
 	}
-
 	free(buf->base);
+	if (state->in_eof)
+		uv_read_stop(stream);
+	pump_stdin(state);
 }
 
 /* Writes content to path unless it already exists. Returns 0 if written,
@@ -2241,6 +2289,9 @@ main(int argc, char *argv[])
 		uv_pipe_init(loop, &state->stdin_pipe, 0);
 		uv_pipe_open(&state->stdin_pipe, STDIN_FILENO);
 		state->stdin_pipe.data = (uv_handle_t *)state;
+		uv_timer_init(loop, &state->pump_timer);
+		state->pump_timer.data = state;
+		state->piped = 1;
 		uv_read_start((uv_stream_t *)&state->stdin_pipe,
 		    on_alloc_buffer, on_stdin_read);
 
@@ -2248,10 +2299,14 @@ main(int argc, char *argv[])
 
 		clm_settle_turn(state->fa.agent, loop);
 
-		/* Ours to close: nothing else does, and it must be down
+		/* Ours to close: nothing else does, and they must be down
 		 * before the drain runs the loop again. */
+		state->piped = 0;
+		uv_close((uv_handle_t *)&state->pump_timer, NULL);
 		if (!uv_is_closing((uv_handle_t *)&state->stdin_pipe))
 			uv_close((uv_handle_t *)&state->stdin_pipe, NULL);
+		free(state->inbuf);
+		state->inbuf = NULL;
 	}
 
 	clm_front_agent_stop(&state->fa);

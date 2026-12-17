@@ -238,7 +238,7 @@ if have_lua
     'clear_gauge', 'help_popup', 'narrow_status', 'plugin_commands',
     'plugin_load', 'expand_command', 'shell_escape', 'session',
     'session_compact', 'resume_collapse', 'scratch', 'scratch_clear',
-    'peers', 'agent_switch', 'mcp_spawn_fail']
+    'peers', 'agent_switch', 'mcp_spawn_fail', 'pipe']
   foreach case : tui_cases
     test('tui_' + case,
       tui_harness,
