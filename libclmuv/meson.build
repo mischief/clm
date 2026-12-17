@@ -122,6 +122,11 @@ clm_uv_lib = static_library('clmuv', clmuv_src,
 )
 install_headers('../include/clm/host_uv.h', '../include/clm/mcp.h',
   '../include/clm/peer.h', subdir: 'clm')
+import('pkgconfig').generate(clm_uv_lib,
+  name: 'clm-uv',
+  description: 'libuv and libcurl host, shell tools, MCP and peers for clm',
+  requires: ['clm', 'libuv', 'libcurl', 'libcjson'],
+)
 
 # Consumers link the uv layer plus the core it calls into.
 clmuv_dep = declare_dependency(

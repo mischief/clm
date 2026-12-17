@@ -18,6 +18,11 @@ if lua_dep.found()
     install: true,
   )
   install_headers('../include/clm/lua_plugin.h', subdir: 'clm')
+  import('pkgconfig').generate(clm_lua_lib,
+    name: 'clm-lua',
+    description: 'Lua plugins and config.lua for clm',
+    requires: ['clm', lua_dep],
+  )
 
   clmlua_dep = declare_dependency(
     link_with: clm_lua_lib,

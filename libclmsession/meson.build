@@ -12,6 +12,11 @@ clm_session_lib = static_library('clmsession', clmsession_src,
   install: true,
 )
 install_headers('../include/clm/session.h', subdir: 'clm')
+import('pkgconfig').generate(clm_session_lib,
+  name: 'clm-session',
+  description: 'JSONL session logs for clm',
+  requires: ['clm', 'libcjson'],
+)
 
 clmsession_dep = declare_dependency(
   link_with: clm_session_lib,
