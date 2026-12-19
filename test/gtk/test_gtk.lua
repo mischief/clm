@@ -78,7 +78,13 @@ local function until_true(f, timeout)
 	end
 end
 
-local tmp = sys.mkdtemp("/tmp/clm-gtk-test-")
+-- Use $TMPDIR when it is short: peer sockets go below it, and a unix
+-- socket path has a limit of 108 bytes.
+local tmpdir = os.getenv("TMPDIR")
+if tmpdir == nil or tmpdir == "" or #tmpdir > 24 then
+	tmpdir = "/tmp"
+end
+local tmp = sys.mkdtemp(tmpdir .. "/clm-gtk-test-")
 local pids = {}
 
 local function cleanup()

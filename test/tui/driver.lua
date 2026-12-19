@@ -10,9 +10,15 @@ local vt = require("vt")
 
 local M = {}
 
+-- Use $TMPDIR when it is short: peer sockets go below it, and a unix
+-- socket path has a limit of 108 bytes.
+local tmpdir = os.getenv("TMPDIR")
+if tmpdir == nil or tmpdir == "" or #tmpdir > 24 then
+	tmpdir = "/tmp"
+end
 -- Shared session-state directory for every Tui in one run, so tests can read
 -- the .jsonl session logs written under it.
-M.STATE_HOME = sys.mkdtemp("/tmp/clm-tui-state-")
+M.STATE_HOME = sys.mkdtemp(tmpdir .. "/clm-tui-state-")
 
 -- Control bytes and xterm key sequences, for readable test scripts.
 M.CTRL_A = "\1"

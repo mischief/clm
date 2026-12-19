@@ -23,6 +23,7 @@
 #include "clm/lua_plugin.h"
 #include "canned.h"
 #include "tap.h"
+#include "tmpdir.h"
 
 #include "cfg_tuning.h"
 
@@ -885,7 +886,8 @@ test_cfg_tuning(void)
 	    "    },\n"
 	    "  },\n"
 	    "}\n";
-	char path[] = "/tmp/clm-tuning-XXXXXX";
+	char path[TEST_TMPL_MAX];
+	test_tmpl(path, sizeof(path), "clm-tuning-XXXXXX");
 	struct clm_lua_cfg *lcfg;
 	struct clm_cfg cfg;
 	char *err = NULL;
@@ -1316,7 +1318,8 @@ test_hook_plugin(void)
 	    .max_iterations = 2,
 	};
 	char url[128], tcfg[512], log[4096];
-	char logpath[] = "/tmp/clm-hook-log-XXXXXX";
+	char logpath[TEST_TMPL_MAX];
+	test_tmpl(logpath, sizeof(logpath), "clm-hook-log-XXXXXX");
 	int fd = mkstemp(logpath);
 
 	CHECK(fd >= 0, "hook log file");
@@ -1571,7 +1574,8 @@ test_http_plugin(void)
 static void
 test_tools_config_merge(void)
 {
-	char path[] = "/tmp/clm-tools-XXXXXX.lua";
+	char path[TEST_TMPL_MAX];
+	test_tmpl(path, sizeof(path), "clm-tools-XXXXXX.lua");
 	const char *src =
 	    "return { tools = { a = { x = 1 }, b = { y = 2 } },\n"
 	    "  agents = { t = { tools = { b = { z = 3 } } } } }\n";
@@ -1638,7 +1642,8 @@ join_sorted(char **list, char *out, size_t size)
 static void
 test_cfg_list_names(void)
 {
-	char path[] = "/tmp/clm-names-XXXXXX.lua";
+	char path[TEST_TMPL_MAX];
+	test_tmpl(path, sizeof(path), "clm-names-XXXXXX.lua");
 	const char *src = "return { providers = {\n"
 	                  "  p1 = { url = 'http://a', models = { ['m-a'] = {}, "
 	                  "['m-b'] = {} } },\n"

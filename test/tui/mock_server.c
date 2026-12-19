@@ -17,6 +17,7 @@
 #include <uv.h>
 
 #include "mock_server.h"
+#include "../tmpdir.h"
 
 /* Enough calls to outrun the agent's tool rate limit, so the tail of a batch
  * is still parked when a test cancels the turn. */
@@ -846,7 +847,8 @@ mock_start(void)
 	struct sockaddr_in addr;
 	struct sockaddr_storage ss;
 	int namelen = (int)sizeof(ss);
-	char tmpl[] = "/tmp/clm-tui-tools-XXXXXX";
+	char tmpl[TEST_TMPL_MAX];
+	test_tmpl(tmpl, sizeof(tmpl), "clm-tui-tools-XXXXXX");
 
 	srv = calloc(1, sizeof(*srv));
 	if (srv == NULL)

@@ -24,6 +24,7 @@
 #include "clm/host_uv.h"
 #include "clm/peer.h"
 #include "tap.h"
+#include "tmpdir.h"
 
 #define CHECK(cond, msg) TAP_CHECK(cond, msg)
 
@@ -228,7 +229,8 @@ static int
 test_peer(void *arg)
 {
 	uv_loop_t *loop = arg;
-	char dir[] = "/tmp/clm-peer-test-XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm-peer-test-XXXXXX");
 	char sock[512], ack[256];
 	struct clm_cfg cfg = {0};
 	struct clm_host *host = NULL;
@@ -373,6 +375,7 @@ test_peer(void *arg)
 	clm_agent_free(agent);
 	clm_host_uv_free(host);
 	uv_run(loop, UV_RUN_DEFAULT);
+	test_rm_runtime(dir);
 	return 0;
 }
 
@@ -409,7 +412,8 @@ child_status(pid_t pid)
 static int
 test_listener(void *arg)
 {
-	char dir[] = "/tmp/clm-listen-test-XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm-listen-test-XXXXXX");
 	char path[512];
 	struct clm_peer_listener *l = NULL, *l2 = NULL;
 	struct clm_peer_msg msg;
@@ -500,6 +504,7 @@ test_listener(void *arg)
 	(void)snprintf(path, sizeof(path), "%s/clm/lx.sock", dir);
 	clm_peer_listen_close(l);
 	CHECK(access(path, F_OK) != 0, "close removes the socket");
+	test_rm_runtime(dir);
 	return 0;
 }
 

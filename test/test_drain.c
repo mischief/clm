@@ -18,6 +18,7 @@
 #include "canned.h"
 #include "loop_drain.h"
 #include "tap.h"
+#include "tmpdir.h"
 
 #define CHECK(cond, msg) TAP_CHECK(cond, msg)
 
@@ -40,7 +41,8 @@ live_handles(uv_loop_t *loop)
 static int
 test_drain(void *arg)
 {
-	char dir[] = "/tmp/clm-drain-test-XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm-drain-test-XXXXXX");
 	struct clm_cfg cfg = {0};
 	struct clm_host *host = NULL;
 	struct clm_agent *agent = NULL;
@@ -87,7 +89,7 @@ test_drain(void *arg)
 	clm_agent_free(agent);
 	clm_host_uv_free(host);
 	CHECK(clm_drain_loop(&loop) == 0, "the drain leaves no handle behind");
-	(void)rmdir(dir);
+	test_rm_runtime(dir);
 	return 0;
 }
 

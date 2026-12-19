@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "../libclmfront/oauth.c"
+#include "tmpdir.h"
 
 static int fails;
 
@@ -215,14 +216,24 @@ temp_store_path(void)
 		(void)snprintf(
 		    tmpl, sizeof(tmpl), "%s/oauth-test-store-XXXXXX", scratch);
 	else
-		(void)snprintf(
-		    tmpl, sizeof(tmpl), "/tmp/oauth-test-store-XXXXXX");
+		test_tmpl(tmpl, sizeof(tmpl), "oauth-test-store-XXXXXX");
 	fd = mkstemp(tmpl);
 	if (fd < 0)
 		return NULL;
 	close(fd);
 	(void)unlink(tmpl);
 	return strdup(tmpl);
+}
+
+/* Remove a store and the lock file that store_lock leaves beside it. */
+static void
+remove_store(const char *path)
+{
+	char lk[1024];
+
+	(void)snprintf(lk, sizeof(lk), "%s.lock", path);
+	(void)unlink(path);
+	(void)unlink(lk);
 }
 
 /* Write a store with the given access/refresh tokens and lifetime. */
@@ -263,7 +274,7 @@ check_resolve_fresh(void)
 	}
 	free(tok);
 	free(err);
-	unlink(path);
+	remove_store(path);
 	free(path);
 }
 
@@ -318,7 +329,7 @@ check_resolve_expired_refreshes(void)
 	}
 	free(tok);
 	free(err);
-	unlink(path);
+	remove_store(path);
 	free(path);
 }
 
@@ -356,7 +367,7 @@ check_resolve_revoked_errors(void)
 	}
 	free(tok);
 	free(err);
-	unlink(path);
+	remove_store(path);
 	free(path);
 }
 
@@ -418,7 +429,7 @@ check_concurrent_resolve(void)
 	}
 	free(a.tok);
 	free(b.tok);
-	unlink(path);
+	remove_store(path);
 	free(path);
 }
 
@@ -454,7 +465,7 @@ check_exchange_and_save(void)
 	    "exchange writes the token pair to the store");
 	if (rc == 0)
 		clm_oauth_store_free(&st);
-	unlink(path);
+	remove_store(path);
 
 	rc = clm_oauth_exchange_and_save(path, "BADCODE", "VER", "ST", &err);
 	check(rc != 0 && err != NULL &&
@@ -462,7 +473,7 @@ check_exchange_and_save(void)
 	    "a refused exchange reports the server's error");
 	check(access(path, F_OK) != 0, "a refused exchange writes no store");
 	free(err);
-	unlink(path);
+	remove_store(path);
 	free(path);
 }
 

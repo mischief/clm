@@ -15,6 +15,7 @@
 #include "clm/history.h"
 #include "canned.h"
 #include "tap.h"
+#include "tmpdir.h"
 
 #define CHECK(cond, msg) TAP_CHECK(cond, msg)
 
@@ -395,7 +396,8 @@ write_test_png(char *path)
 static void
 test_read_image(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	char args[128];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -476,7 +478,8 @@ test_read_image(uv_loop_t *loop)
 
 	/* A FIFO is refused without waiting for a writer. */
 	{
-		char fifo[] = "/tmp/clm-test-fifo-XXXXXX";
+		char fifo[TEST_TMPL_MAX];
+		test_tmpl(fifo, sizeof(fifo), "clm-test-fifo-XXXXXX");
 		char fargs[128];
 		int ffd = mkstemp(fifo);
 
@@ -518,7 +521,8 @@ request_json(const char *req)
 static void
 test_read_image_responses(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	char reply[512];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -587,7 +591,8 @@ test_read_image_responses(uv_loop_t *loop)
 static void
 test_read_image_anthropic(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	char reply[512];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -665,7 +670,8 @@ write_test_wav(char *path)
 static void
 test_read_audio(uv_loop_t *loop)
 {
-	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char wav[TEST_TMPL_MAX];
+	test_tmpl(wav, sizeof(wav), "clm-test-audio-XXXXXX");
 	char args[128];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -736,7 +742,8 @@ test_read_audio(uv_loop_t *loop)
 static void
 test_read_audio_unknown(uv_loop_t *loop)
 {
-	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char wav[TEST_TMPL_MAX];
+	test_tmpl(wav, sizeof(wav), "clm-test-audio-XXXXXX");
 	char args[128];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -767,7 +774,8 @@ test_read_audio_unknown(uv_loop_t *loop)
 static void
 test_read_audio_anthropic(uv_loop_t *loop)
 {
-	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char wav[TEST_TMPL_MAX];
+	test_tmpl(wav, sizeof(wav), "clm-test-audio-XXXXXX");
 	char reply[512];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -813,7 +821,8 @@ static const char openrouter_400[] =
 static void
 test_refused_audio_dropped(uv_loop_t *loop)
 {
-	char wav[] = "/tmp/clm-test-audio-XXXXXX";
+	char wav[TEST_TMPL_MAX];
+	test_tmpl(wav, sizeof(wav), "clm-test-audio-XXXXXX");
 	char args[128];
 	struct tstate st = {0};
 	struct canned_server *srv;
@@ -923,7 +932,8 @@ static void
 test_file_upload(uv_loop_t *loop)
 {
 	static const uint8_t png_magic[] = {0x89, 'P', 'N', 'G'};
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	struct tstate st = {0};
 	struct canned_server *srv;
 	const char *up;
@@ -995,7 +1005,8 @@ test_file_upload(uv_loop_t *loop)
 static void
 test_file_upload_fails(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	struct tstate st = {0};
 	struct canned_server *srv;
 	const char *sent;
@@ -1029,7 +1040,8 @@ test_file_upload_fails(uv_loop_t *loop)
 static void
 test_file_upload_lost(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	struct tstate st = {0};
 	struct canned_server *srv;
 	const char *sent;
@@ -1066,7 +1078,8 @@ test_file_upload_lost(uv_loop_t *loop)
 static void
 test_file_upload_cancel(uv_loop_t *loop)
 {
-	char img[] = "/tmp/clm-test-image-XXXXXX";
+	char img[TEST_TMPL_MAX];
+	test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 	struct tstate st = {0};
 	struct canned_server *srv;
 	int spins = 0;
@@ -1104,7 +1117,8 @@ test_read_image_no_vision(uv_loop_t *loop)
 	static const int visions[] = {-1, 0};
 
 	for (size_t i = 0; i < 2; i++) {
-		char img[] = "/tmp/clm-test-image-XXXXXX";
+		char img[TEST_TMPL_MAX];
+		test_tmpl(img, sizeof(img), "clm-test-image-XXXXXX");
 		char args[128];
 		struct tstate st = {0};
 		struct canned_server *srv;
@@ -1261,7 +1275,8 @@ test_agent_free_during_bg_exec(uv_loop_t *loop)
 {
 	struct tstate st = {0};
 	struct canned_server *srv;
-	char dir[] = "/tmp/clm-bg-free.XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm-bg-free.XXXXXX");
 	char marker[128];
 	char args[512];
 	FILE *f;
@@ -2082,7 +2097,8 @@ static void
 test_list_dir(uv_loop_t *loop)
 {
 	struct tstate st;
-	char dir[] = "/tmp/clm_test_XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm_test_XXXXXX");
 	char p[256], args[320];
 	const char *home = getenv("HOME");
 
@@ -2136,7 +2152,8 @@ test_file_tools(uv_loop_t *loop)
 	struct tstate st = {0};
 	struct canned_server *srv;
 	char args[256];
-	char dir[] = "/tmp/clm_test_XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm_test_XXXXXX");
 	char path[128];
 	char disk[64] = {0};
 	FILE *f;
@@ -3827,7 +3844,8 @@ test_anthropic_stream_tool(uv_loop_t *loop)
 {
 	struct tstate st = {0};
 	struct canned_server *srv;
-	char dir[] = "/tmp/clm_test_XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm_test_XXXXXX");
 	char body[2048];
 	const char *req;
 	size_t len;
@@ -5536,7 +5554,8 @@ test_agent_suite(void *arg)
 {
 	(void)arg;
 	uv_loop_t loop;
-	char logpath[] = "/tmp/clm-agent-log-XXXXXX";
+	char logpath[TEST_TMPL_MAX];
+	test_tmpl(logpath, sizeof(logpath), "clm-agent-log-XXXXXX");
 	static char logbuf[65536];
 	int lfd;
 	FILE *lf;

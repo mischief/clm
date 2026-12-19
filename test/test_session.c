@@ -24,6 +24,7 @@
 #include "session_internal.h"
 #include "libclm/sha256_internal.h"
 #include "tap.h"
+#include "tmpdir.h"
 
 #define CHECK(cond, msg) TAP_CHECK(cond, msg)
 
@@ -1039,7 +1040,8 @@ static int
 test_session_suite(void *arg)
 {
 	(void)arg;
-	char dir[] = "/tmp/clm-session-test-XXXXXX";
+	char dir[TEST_TMPL_MAX];
+	test_tmpl(dir, sizeof(dir), "clm-session-test-XXXXXX");
 
 	if (mkdtemp(dir) == NULL) {
 		perror("mkdtemp");
