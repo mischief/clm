@@ -391,12 +391,11 @@ Whether to send the model's reasoning back to it:
 (the default)
 or
 `false`.
-clm keeps the reasoning of each reply in the history and the session
-log.
 With an
 "openai"
-provider, each request repeats the reasoning of the replies after the
-last user message, under the field name the server used:
+provider, clm keeps the reasoning of each reply in the history and the
+session log, and each request repeats the reasoning of the replies after
+the last user message, under the field name the server used:
 *reasoning\_content*
 or
 *reasoning*.
@@ -406,7 +405,8 @@ Reasoning of earlier tasks is not sent.
 Set
 `false`
 for a server or chat template that rejects the field.
-The Anthropic and Responses providers do not send it.
+The Anthropic and Responses APIs return only a summary of the
+reasoning, which clm shows but does not keep.
 
 *effort*
 

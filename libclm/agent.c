@@ -2249,6 +2249,13 @@ static void
 agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
     const char *finish_reason, bool streamed, const struct clm_async_turn *turn)
 {
+	/* Only chat completions gets reasoning back as text. Anthropic and
+	 * Responses show a summary; the real reasoning is encrypted or on
+	 * the server. */
+	bool keep_reasoning = turn->reasoning_len > 0 &&
+	    (agent->llm->provider == CLM_PROVIDER_OPENAI ||
+	        agent->llm->provider == CLM_PROVIDER_OLLAMA);
+
 	/* A content filter is not a successful empty answer.  The UI has
 	 * already received the finish notification, but complete the turn as an
 	 * error too so callers get an actionable diagnostic rather than only
@@ -2286,7 +2293,7 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 			agent->cb_on_state(agent->state, agent->cb_user);
 		free(agent->batch_reasoning);
 		agent->batch_reasoning = NULL;
-		if (turn->reasoning_len > 0) {
+		if (keep_reasoning) {
 			agent->batch_reasoning =
 			    strndup(turn->reasoning, turn->reasoning_len);
 			agent->batch_reasoning_len = turn->reasoning_len;
@@ -2325,7 +2332,8 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
-		if (clm_message_set_reasoning(m, turn->reasoning,
+		if (keep_reasoning &&
+		    clm_message_set_reasoning(m, turn->reasoning,
 		        turn->reasoning_len, turn->reasoning_key) < 0) {
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;

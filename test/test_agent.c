@@ -2772,6 +2772,20 @@ test_stream_tool(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/* Some message in the agent's history keeps reasoning. */
+static bool
+history_has_reasoning(const struct clm_agent *agent)
+{
+	const struct clm_message *m;
+
+	TAILQ_FOREACH(m, clm_agent_get_history(agent), entries)
+	{
+		if (m->reasoning != NULL)
+			return true;
+	}
+	return false;
+}
+
 /* Request i holds needle. */
 static bool
 request_has(struct canned_server *srv, size_t i, const char *needle)
@@ -4023,6 +4037,8 @@ test_anthropic_stream_tool(uv_loop_t *loop)
 	CHECK(st.turn_status == 0, "stream tool: turn ok");
 	CHECK(strstr(st.reasoning, "look") != NULL,
 	    "stream tool: thinking_delta reaches on_reasoning");
+	CHECK(!history_has_reasoning(st.agent),
+	    "stream tool: the thinking summary is not kept in history");
 	CHECK(st.tool_results == 1 && st.last_outcome == CLM_TOOL_OK &&
 	        strcmp(st.tool_content, "only.txt\n") == 0,
 	    "stream tool: the input pieces join into one call");
@@ -5101,6 +5117,8 @@ test_responses_reasoning_text(uv_loop_t *loop)
 	run_until_done(&st);
 	CHECK(strstr(st.reasoning, "rawthought") != NULL,
 	    "reasoning_text content reaches on_reasoning");
+	CHECK(!history_has_reasoning(st.agent),
+	    "responses: the server keeps the reasoning, not the history");
 	teardown(&st, srv);
 
 	memset(&st, 0, sizeof(st));

@@ -218,7 +218,7 @@ messages.
 *reasoning*
 
 The reasoning the model sent with this reply.
-Present on assistant messages from a model that sends reasoning.
+Present on assistant messages from a chat completions model that sends reasoning.
 A resumed session sends it back like a live one: see
 *send\_reasoning*
 in

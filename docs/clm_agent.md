@@ -601,7 +601,7 @@ is true when the server named the field
 *reasoning*
 instead of
 *reasoning\_content*.
-The agent sets it on each reply that carries reasoning.
+The agent sets it on each chat completions reply that carries reasoning.
 An OpenAI-compatible request repeats the reasoning of the assistant
 messages after the last user message.
 It returns 0, or

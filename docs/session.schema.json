@@ -126,7 +126,7 @@
           "type": "string"
         },
         "reasoning": {
-          "description": "The reasoning the model sent with this reply. Assistant messages only.",
+          "description": "The reasoning the model sent with this reply, over chat completions. Assistant messages only.",
           "type": "string"
         },
         "reasoning_key": {
