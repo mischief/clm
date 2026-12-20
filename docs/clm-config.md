@@ -19,6 +19,17 @@ also backs agent profile loading and the
 *clm.secrets*
 table
 ([clm-tool(5)](clm-tool.md)).
+Without the file,
+[clm(1)](clm.md)
+uses built-in defaults.
+If the file exists but fails to load,
+[clm(1)](clm.md)
+reports the error.
+The interactive interface then continues on defaults and shows the error;
+**-o**,
+**-H**,
+**-D**
+and piped standard input exit with status 1.
 
 Top-level keys:
 

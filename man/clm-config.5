@@ -19,6 +19,17 @@ also backs agent profile loading and the
 .Va clm.secrets
 table
 .Pq Xr clm-tool 5 .
+Without the file,
+.Xr clm 1
+uses built-in defaults.
+If the file exists but fails to load,
+.Xr clm 1
+reports the error.
+The interactive interface then continues on defaults and shows the error;
+.Fl o ,
+.Fl H ,
+.Fl D
+and piped standard input exit with status 1.
 .Pp
 Top-level keys:
 .Bl -tag -width Ds

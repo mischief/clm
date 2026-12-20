@@ -1408,6 +1408,34 @@ tests.allow_all = function(url)
 	t:close()
 end
 
+tests.config_error = function(url)
+	-- A config.lua that fails to load stops a run with no person to see
+	-- the error: built-in defaults would lack its guard plugins.
+	local cfgdir = STATE_HOME .. "/badcfg"
+	local reqlog = STATE_HOME .. "/config-error-requests.jsonl"
+	local env = { XDG_CONFIG_HOME = cfgdir, XDG_STATE_HOME = STATE_HOME,
+	    XDG_CACHE_HOME = STATE_HOME .. "/cache" }
+
+	sys.mkdir(cfgdir .. "/clm")
+	local f = io.open(cfgdir .. "/clm/config.lua", "w")
+	must(f ~= nil, "config_error: cannot write the test config")
+	f:write('return { model = nosuch.model }\n')
+	f:close()
+	mock.request_log(reqlog)
+	local code, out = run_both({ BIN, "-u", url, "-m", "mock-model",
+	    "-o", "config error oneshot" }, env)
+	check(code ~= 0 and has(out, "config.lua failed to load"),
+	    "config_error: -o exits with an error")
+	code, out = run_both({ "/bin/sh", "-c",
+	    'echo config error pipe | exec "$0" -u "$1" -m mock-model',
+	    BIN, url }, env)
+	check(code ~= 0 and has(out, "config.lua failed to load"),
+	    "config_error: piped stdin exits with an error")
+	mock.request_log(nil)
+	check(not has(read_file(reqlog) or "", "config error"),
+	    "config_error: no prompt reaches the server")
+end
+
 tests.mcp_spawn_fail = function(url)
 	-- A stdio MCP server whose command does not exist: uv_spawn fails
 	-- after libuv has already put the client's pipe and process handles
@@ -1818,7 +1846,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"agent_switch",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
-	"mcp_spawn_fail", "pipe", "peer_midstream" }
+	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error" }
 
 local selected = {}
 for i = 1, #arg do

@@ -1873,21 +1873,19 @@ main(int argc, char *argv[])
 			lcfg = clm_lua_cfg_load(cpath, &config_load_err);
 	}
 	/* A NULL lcfg with a non-NULL config_load_err means config.lua exists
-	 * but failed to load (syntax error, runtime error, wrong return
-	 * type -- see clm_lua_cfg_load's doc comment) -- as opposed to no
-	 * config.lua at all, which is silent and falls back to defaults.
-	 * That distinction used to be lost entirely (both looked like
-	 * lcfg == NULL to every caller), so a config.lua with e.g. `local =
-	 * {...}` as a table key -- a Lua syntax error, "local" being
-	 * reserved -- failed to load with zero indication anything was
-	 * wrong: no error, no warning, just every setting in it silently
-	 * absent. Surfaced here loudly (headless paths only -- the TUI path
-	 * shows its own banner once curses is up, see tui_run). */
-	if (lcfg == NULL && config_load_err != NULL)
+	 * but failed to load; no config.lua at all gives defaults silently.
+	 * Without a person to read the error, a run on defaults would send
+	 * the prompt to the default server without the config's guard
+	 * plugins and permissions, so it stops. The TUI shows a banner. */
+	if (lcfg == NULL && config_load_err != NULL) {
 		clm_dprintf(STDERR_FILENO,
 		    "%serror: config.lua failed to load: %s%s\n",
 		    esc_for(STDERR_FILENO)->err, config_load_err,
 		    esc_for(STDERR_FILENO)->reset);
+		if (oneshot != NULL || headless || !isatty(STDIN_FILENO) ||
+		    !isatty(STDOUT_FILENO))
+			return 1;
+	}
 	if (lcfg != NULL) {
 		autofree char *adir = xdg_config_path("clm/agents");
 		const char *perm;
