@@ -31,6 +31,45 @@ The interactive interface then continues on defaults and shows the error;
 .Fl D
 and piped standard input exit with status 1.
 .Pp
+The file and the agent profiles run with the base library and
+.Ic string ,
+.Ic table ,
+.Ic math ,
+.Ic utf8 ,
+.Ic coroutine
+and
+.Ic json .
+From
+.Ic os
+they get
+.Ic getenv ,
+.Ic time ,
+.Ic date ,
+.Ic clock
+and
+.Ic difftime .
+From
+.Ic io
+they get
+.Ic open
+in modes
+.Dq r
+and
+.Dq rb ,
+and
+.Ic lines
+with a file name.
+.Ic require
+loads Lua modules from the
+.Pa lua
+directory beside
+.Pa config.lua ,
+as
+.Pa lua/ Ns Ar name Ns Pa .lua
+or
+.Pa lua/ Ns Ar name Ns Pa /init.lua .
+Loading the file cannot run a program, write a file, or load a C module.
+.Pp
 Top-level keys:
 .Bl -tag -width Ds
 .It Va agent

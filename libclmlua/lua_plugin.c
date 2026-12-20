@@ -1710,6 +1710,110 @@ push_secrets(lua_State *L, const char *config_path)
 	}
 }
 
+/* io.open for config.lua: read modes only. */
+static int
+cfg_io_open(lua_State *L)
+{
+	const char *mode = luaL_optstring(L, 2, "r");
+	int base;
+
+	luaL_checkstring(L, 1);
+	if (strcmp(mode, "r") != 0 && strcmp(mode, "rb") != 0)
+		return luaL_error(L, "config.lua can open files only to read");
+	base = lua_gettop(L);
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_pushvalue(L, 1);
+	lua_pushstring(L, mode);
+	lua_call(L, 2, LUA_MULTRET);
+	return lua_gettop(L) - base;
+}
+
+/* io.lines for config.lua: a named file only, never standard input. */
+static int
+cfg_io_lines(lua_State *L)
+{
+	int n = lua_gettop(L);
+
+	luaL_checkstring(L, 1);
+	lua_pushvalue(L, lua_upvalueindex(1));
+	lua_insert(L, 1);
+	lua_call(L, n, LUA_MULTRET);
+	return lua_gettop(L);
+}
+
+/* Make the table at -1 the library name, as a global and for require.
+ * Pops it. */
+static void
+cfg_set_lib(lua_State *L, const char *name)
+{
+	luaL_getsubtable(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+	lua_pushvalue(L, -2);
+	lua_setfield(L, -2, name);
+	lua_pop(L, 1);
+	lua_setglobal(L, name);
+}
+
+/*
+ * The libraries config.lua gets besides base, string, table and math:
+ * utf8, coroutine, os and io that only read, and require of Lua modules
+ * in <config dir>/lua. Loading the config cannot run a program, write a
+ * file, or load C code. clm-config(5) lists the set.
+ */
+static void
+cfg_open_libs(lua_State *L, const char *path)
+{
+	static const char *const os_ok[] = {
+	    "clock", "date", "difftime", "getenv", "time", NULL};
+	const char *slash = strrchr(path, '/');
+	const char *dir;
+
+	luaL_requiref(L, "utf8", luaopen_utf8, 1);
+	lua_pop(L, 1);
+	luaL_requiref(L, "coroutine", luaopen_coroutine, 1);
+	lua_pop(L, 1);
+
+	luaL_requiref(L, "os", luaopen_os, 0);
+	lua_newtable(L);
+	for (const char *const *f = os_ok; *f != NULL; f++) {
+		lua_getfield(L, -2, *f);
+		lua_setfield(L, -2, *f);
+	}
+	lua_remove(L, -2);
+	cfg_set_lib(L, "os");
+
+	luaL_requiref(L, "io", luaopen_io, 0);
+	lua_newtable(L);
+	lua_getfield(L, -2, "open");
+	lua_pushcclosure(L, cfg_io_open, 1);
+	lua_setfield(L, -2, "open");
+	lua_getfield(L, -2, "lines");
+	lua_pushcclosure(L, cfg_io_lines, 1);
+	lua_setfield(L, -2, "lines");
+	lua_remove(L, -2);
+	cfg_set_lib(L, "io");
+
+	luaL_requiref(L, "package", luaopen_package, 1);
+	if (slash != NULL)
+		lua_pushlstring(L, path, (size_t)(slash - path));
+	else
+		lua_pushliteral(L, ".");
+	dir = lua_tostring(L, -1);
+	lua_pushfstring(L, "%s/lua/?.lua;%s/lua/?/init.lua", dir, dir);
+	lua_setfield(L, -3, "path");
+	lua_pop(L, 1);
+	lua_pushliteral(L, "");
+	lua_setfield(L, -2, "cpath");
+	lua_pushnil(L);
+	lua_setfield(L, -2, "loadlib");
+	/* Keep the preload and Lua searchers; drop the two C ones. */
+	lua_getfield(L, -1, "searchers");
+	lua_pushnil(L);
+	lua_rawseti(L, -2, 4);
+	lua_pushnil(L);
+	lua_rawseti(L, -2, 3);
+	lua_pop(L, 2);
+}
+
 CLM_API struct clm_lua_cfg *
 clm_lua_cfg_load(const char *path, char **errmsg)
 {
@@ -1754,6 +1858,7 @@ clm_lua_cfg_load(const char *path, char **errmsg)
 	lua_pop(L, 1);
 	luaL_requiref(L, "math", luaopen_math, 1);
 	lua_pop(L, 1);
+	cfg_open_libs(L, path);
 	clm_lua_json_open(L);
 
 	/* clm.secrets: visible to config.lua and, since agent profile files

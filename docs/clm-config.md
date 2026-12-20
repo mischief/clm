@@ -31,6 +31,45 @@ The interactive interface then continues on defaults and shows the error;
 **-D**
 and piped standard input exit with status 1.
 
+The file and the agent profiles run with the base library and
+**string**,
+**table**,
+**math**,
+**utf8**,
+**coroutine**
+and
+**json**.
+From
+**os**
+they get
+**getenv**,
+**time**,
+**date**,
+**clock**
+and
+**difftime**.
+From
+**io**
+they get
+**open**
+in modes
+"r"
+and
+"rb",
+and
+**lines**
+with a file name.
+**require**
+loads Lua modules from the
+*lua*
+directory beside
+*config.lua*,
+as
+*lua/*&zwnj;*name*&zwnj;*.lua*
+or
+*lua/*&zwnj;*name*&zwnj;*/init.lua*.
+Loading the file cannot run a program, write a file, or load a C module.
+
 Top-level keys:
 
 *agent*

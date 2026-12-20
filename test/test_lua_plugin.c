@@ -5,11 +5,13 @@
  * see the clmlua split in lib/meson.build.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -862,6 +864,120 @@ test_oom_does_not_abort(void)
 		ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
 	CHECK(
 	    ok, "plugin at its memory cap fails the call instead of aborting");
+}
+
+/* Write s to dir/name. Returns 0, or -1. */
+static int
+put_file(const char *dir, const char *name, const char *s)
+{
+	char path[TEST_TMPL_MAX + 32];
+	size_t len = strlen(s);
+	int fd;
+	ssize_t n;
+
+	(void)snprintf(path, sizeof(path), "%s/%s", dir, name);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd < 0)
+		return -1;
+	n = write(fd, s, len);
+	close(fd);
+	return n == (ssize_t)len ? 0 : -1;
+}
+
+/* config.lua reads the environment, files and its own Lua modules, and
+ * cannot run programs, write files or load C code. */
+static void
+test_cfg_libs(void)
+{
+	static const char cfg_lua[] =
+	    "local dir = os.getenv('CLM_TEST_CFG_DIR')\n"
+	    "local f = assert(io.open(dir .. '/prompt.md'))\n"
+	    "local text = f:read('a')\n"
+	    "f:close()\n"
+	    "local n = 0\n"
+	    "for _ in io.lines(dir .. '/prompt.md') do n = n + 1 end\n"
+	    "local function yes(b) return b and 'yes' or 'no' end\n"
+	    "return {\n"
+	    "  mod = require('helper').value,\n"
+	    "  prompt = text,\n"
+	    "  lines = n,\n"
+	    "  when = os.date('!%Y', 0),\n"
+	    "  run = yes(os.execute or os.remove or os.exit or io.popen\n"
+	    "      or io.write or io.read or io.output),\n"
+	    "  write = yes(pcall(io.open, dir .. '/w', 'w')),\n"
+	    "  stdin = yes(pcall(io.lines)),\n"
+	    "  c = yes(package.cpath ~= '' or package.loadlib\n"
+	    "      or #package.searchers ~= 2),\n"
+	    "  reqio = yes(require('io').popen or require('os').execute),\n"
+	    "  utf = utf8.len('\xc3\xa9'),\n"
+	    "  co = coroutine.wrap(function() coroutine.yield(7) end)(),\n"
+	    "}\n";
+	char dir[TEST_TMPL_MAX], sub[TEST_TMPL_MAX + 8];
+	char path[TEST_TMPL_MAX + 32];
+	struct clm_lua_cfg *lcfg;
+	char *err = NULL;
+	const char *s;
+
+	test_tmpl(dir, sizeof(dir), "clm-cfglibs-XXXXXX");
+	if (mkdtemp(dir) == NULL) {
+		CHECK(false, "cfg libs: temp dir");
+		return;
+	}
+	(void)snprintf(sub, sizeof(sub), "%s/lua", dir);
+	(void)mkdir(sub, 0700);
+	CHECK(put_file(dir, "config.lua", cfg_lua) == 0 &&
+	        put_file(dir, "prompt.md", "be brief\nand kind\n") == 0 &&
+	        put_file(
+	            sub, "helper.lua", "return { value = 'from lua/' }\n") == 0,
+	    "cfg libs: files written");
+	(void)setenv("CLM_TEST_CFG_DIR", dir, 1);
+	(void)snprintf(path, sizeof(path), "%s/config.lua", dir);
+	lcfg = clm_lua_cfg_load(path, &err);
+	CHECK(lcfg != NULL, "cfg libs: config loads");
+	if (lcfg == NULL) {
+		tap_diag("%s", err ? err : "?");
+		free(err);
+	} else {
+		s = clm_lua_cfg_get_str(lcfg, "mod");
+		CHECK(s && strcmp(s, "from lua/") == 0,
+		    "cfg libs: require finds a module in lua/");
+		s = clm_lua_cfg_get_str(lcfg, "prompt");
+		CHECK(s && strcmp(s, "be brief\nand kind\n") == 0,
+		    "cfg libs: io.open reads a file");
+		CHECK(clm_lua_cfg_get_int(lcfg, "lines", 0) == 2,
+		    "cfg libs: io.lines reads a named file");
+		s = clm_lua_cfg_get_str(lcfg, "when");
+		CHECK(s && strcmp(s, "1970") == 0, "cfg libs: os.date works");
+		s = clm_lua_cfg_get_str(lcfg, "run");
+		CHECK(s && strcmp(s, "no") == 0,
+		    "cfg libs: no os.execute, os.remove, os.exit or io.popen");
+		s = clm_lua_cfg_get_str(lcfg, "write");
+		CHECK(s && strcmp(s, "no") == 0,
+		    "cfg libs: io.open refuses a write mode");
+		s = clm_lua_cfg_get_str(lcfg, "stdin");
+		CHECK(s && strcmp(s, "no") == 0,
+		    "cfg libs: io.lines refuses standard input");
+		s = clm_lua_cfg_get_str(lcfg, "c");
+		CHECK(
+		    s && strcmp(s, "no") == 0, "cfg libs: no C module loader");
+		s = clm_lua_cfg_get_str(lcfg, "reqio");
+		CHECK(s && strcmp(s, "no") == 0,
+		    "cfg libs: require gives the restricted io and os");
+		CHECK(clm_lua_cfg_get_int(lcfg, "utf", 0) == 1,
+		    "cfg libs: utf8 is there");
+		CHECK(clm_lua_cfg_get_int(lcfg, "co", 0) == 7,
+		    "cfg libs: coroutine is there");
+		clm_lua_cfg_free(lcfg);
+	}
+	(void)unsetenv("CLM_TEST_CFG_DIR");
+	(void)snprintf(path, sizeof(path), "%s/config.lua", dir);
+	(void)unlink(path);
+	(void)snprintf(path, sizeof(path), "%s/prompt.md", dir);
+	(void)unlink(path);
+	(void)snprintf(path, sizeof(path), "%s/helper.lua", sub);
+	(void)unlink(path);
+	(void)rmdir(sub);
+	(void)rmdir(dir);
 }
 
 /*
@@ -1875,6 +1991,7 @@ test_lua_plugin_suite(void *arg)
 	test_deadline_rearmed_after_yield();
 	test_oom_does_not_abort();
 	test_cfg_tuning();
+	test_cfg_libs();
 	test_proc_plugin();
 	test_proc_teardown();
 	test_load_failure_teardown();
