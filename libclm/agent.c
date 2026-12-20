@@ -20,6 +20,7 @@
 #include "clm/cleanup.h"
 #include "clm/log.h"
 #include "clm/provider.h"
+#include "urlenc.h"
 #include "useful.h"
 #include "banned.h"
 
@@ -3022,13 +3023,29 @@ model_meta_error_cb(int error_code, const char *error_msg, void *user)
 static void
 clm_agent_fetch_props(struct clm_agent *agent)
 {
+	autofree char *url = NULL;
+	autofree char *model = NULL;
+
 	if (agent->props_url == NULL)
 		return;
 	if (agent->backend != CLM_BACKEND_GENERIC &&
 	    agent->backend != CLM_BACKEND_LLAMACPP)
 		return;
-	(void)agent_probe_get(
-	    agent, agent->props_url, props_success_cb, props_error_cb);
+	/* A server with many models (llama.cpp router mode, lgml) answers
+	 * for its default model unless the request names one. A server with
+	 * one model ignores the query. */
+	if (agent->llm != NULL && agent->llm->model != NULL) {
+		size_t n = strlen(agent->llm->model) * 3 + 1;
+
+		model = malloc(n);
+		if (model == NULL)
+			return;
+		(void)clm_url_escape(agent->llm->model, model, n);
+		if (asprintf(&url, "%s?model=%s", agent->props_url, model) < 0)
+			return;
+	}
+	(void)agent_probe_get(agent, url != NULL ? url : agent->props_url,
+	    props_success_cb, props_error_cb);
 }
 
 /* GET <models_url>/<model> completed: take the window the backend reports. */

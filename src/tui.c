@@ -35,6 +35,7 @@
 #include "clm/log.h"
 #include "clm/host_uv.h"
 #include "clm/peer.h"
+#include "urlenc.h"
 #include "clm/lua_plugin.h"
 #include "clm/provider.h"
 #include "complete.h"
@@ -4028,29 +4029,6 @@ cmd_quit(struct ui *u, const char *arg)
 }
 
 #ifdef CLM_OAUTH
-/* URL-encode a string (RFC 3986 unreserved chars only). */
-static size_t
-oauth_urlenc_o(const char *in, char *out, size_t outlen)
-{
-	static const char hex[] = "0123456789abcdef";
-	size_t o = 0;
-
-	for (; *in != '\0' && o + 3 < outlen; in++) {
-		unsigned char c = (unsigned char)*in;
-		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		    (c >= '0' && c <= '9') || c == '-' || c == '_' ||
-		    c == '.' || c == '~') {
-			out[o++] = (char)c;
-		} else {
-			out[o++] = '%';
-			out[o++] = hex[c >> 4];
-			out[o++] = hex[c & 15];
-		}
-	}
-	out[o] = '\0';
-	return o;
-}
-
 /* Write the authorize URL to ~/.cache/clm/oauth-login.txt so an exact copy
  * always exists (the transcript wraps long URLs mid-token). Returns a
  * malloc'd path, or NULL. */
@@ -4198,7 +4176,7 @@ cmd_oauth(struct ui *u, const char *arg)
 			    u, ST_ERROR, "\noauth: could not generate PKCE\n");
 			return;
 		}
-		oauth_urlenc_o(CLM_ANTHROPIC_OAUTH_SCOPE, encscope, 1024);
+		(void)clm_url_escape(CLM_ANTHROPIC_OAUTH_SCOPE, encscope, 1024);
 		(void)snprintf(url, 2048,
 		    "https://claude.com/cai/oauth/authorize?code=true"
 		    "&client_id=%s&response_type=code"

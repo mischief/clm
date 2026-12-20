@@ -4328,6 +4328,36 @@ test_caps_wait_timeout(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/* A catalogue without the model falls through to /props, which must name
+ * the model: a server with many models answers for its default one. */
+static void
+test_props_names_model(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	const char *req;
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	canned_reply(srv, "{\"data\":[]}");
+	canned_reply(srv,
+	    "{\"build_info\":\"b1\",\"default_generation_settings\":"
+	    "{\"n_ctx\":262144},\"total_slots\":1}");
+	st.agent = make_agent(&st, canned_port(srv));
+	CHECK(clm_agent_check_connection(st.agent) == 0, "props model: probe");
+	for (int i = 0; i < 1000 &&
+	    (canned_request_count(srv) < 2 || !LIST_EMPTY(&st.agent->probes));
+	    i++)
+		uv_run(loop, UV_RUN_ONCE);
+	req = canned_request(srv, 1, NULL);
+	CHECK(req != NULL &&
+	        strncmp(req, "GET /props?model=test-model ", 28) == 0,
+	    "props model: the probe names the model");
+	CHECK(clm_agent_get_ctx_max(st.agent) == 262144,
+	    "props model: the window comes from /props");
+	teardown(&st, srv);
+}
+
 /* The first turn waits for the catalogue, which says the model takes
  * audio: read_audio is offered with no audio key in config. */
 static void
@@ -5585,6 +5615,7 @@ test_agent_suite(void *arg)
 	test_refused_audio_dropped(&loop);
 	test_openrouter_error_detail(&loop);
 	test_caps_wait(&loop);
+	test_props_names_model(&loop);
 	test_caps_wait_offline(&loop);
 	test_caps_wait_timeout(&loop);
 	test_binary_tool_output(&loop);

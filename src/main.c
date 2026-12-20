@@ -35,6 +35,7 @@
 #include "templates.h"
 #include "xdg.h"
 #include "fileio.h"
+#include "urlenc.h"
 #include "banned.h"
 #ifdef CLM_OAUTH
 #include "oauth.h"
@@ -1001,29 +1002,6 @@ resume_resolve(const char **resume_id, char **ret_picked)
 }
 
 #ifdef CLM_OAUTH
-/* URL-encode a string (RFC 3986 unreserved chars only). */
-static int
-oauth_urlenc(const char *in, char *out, size_t outlen)
-{
-	static const char hex[] = "0123456789abcdef";
-	size_t o = 0;
-
-	for (; *in != '\0' && o + 3 < outlen; in++) {
-		unsigned char c = (unsigned char)*in;
-		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-		    (c >= '0' && c <= '9') || c == '-' || c == '_' ||
-		    c == '.' || c == '~') {
-			out[o++] = (char)c;
-		} else {
-			out[o++] = '%';
-			out[o++] = hex[c >> 4];
-			out[o++] = hex[c & 15];
-		}
-	}
-	out[o] = '\0';
-	return 0;
-}
-
 /* Read the whole of stdin, trim surrounding whitespace. Returns a malloc'd
  * NUL-terminated string, or NULL on error/empty. */
 static char *
@@ -1099,7 +1077,8 @@ run_oauth_login(void)
 		return 1;
 	}
 
-	oauth_urlenc(CLM_ANTHROPIC_OAUTH_SCOPE, encscope, sizeof(encscope));
+	(void)clm_url_escape(
+	    CLM_ANTHROPIC_OAUTH_SCOPE, encscope, sizeof(encscope));
 
 	clm_dprintf(STDOUT_FILENO,
 	    "\n"
