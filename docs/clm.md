@@ -353,8 +353,9 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	*jev_guard*,
 	block a call or ask about it
 	(see [clm-tool(5)](clm-tool.md)).
+	Without such a hook, each tool call runs, and
 	**clm**
-	refuses auto mode when no such hook is loaded.
+	warns that no hook is loaded.
 	The status bar shows
 	**[auto]**.
 	In the terminal UI,

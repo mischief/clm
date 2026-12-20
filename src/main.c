@@ -2205,6 +2205,11 @@ main(int argc, char *argv[])
 			    resume_id, drepaired);
 	}
 	clm_history_free(&restore);
+	/* A guard plugin that failed to load leaves auto mode with no hook. */
+	if (auto_mode && clm_agent_pre_tool_hook_count(state->fa.agent) == 0)
+		clm_dprintf(STDERR_FILENO,
+		    "warning: auto mode: no pre_tool hook loaded; every tool "
+		    "call runs\n");
 	clm_front_agent_connect_mcp(&state->fa, fo);
 	clm_cli_wait_mcp_ready(loop, CLM_MCP_READY_WAIT_MS);
 

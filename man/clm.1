@@ -327,7 +327,9 @@ hook, such as
 .Pa jev_guard ,
 block a call or ask about it
 .Pq see Xr clm-tool 5 .
-Without such a hook, each tool call runs.
+Without such a hook, each tool call runs, and
+.Nm
+warns that no hook is loaded.
 The status bar shows
 .Sy [auto] .
 In the terminal UI,

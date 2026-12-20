@@ -3284,6 +3284,17 @@ cmd_session(struct ui *u)
 	ui_push(u, ST_META, line);
 }
 
+/* Auto mode with no pre_tool hook runs every call; a guard plugin that
+ * failed to load would otherwise go unnoticed. */
+static void
+auto_warn_no_hook(struct ui *u)
+{
+	if (u->auto_mode && clm_agent_pre_tool_hook_count(u->fa.agent) == 0)
+		ui_push(u, ST_ERROR,
+		    "\n[auto mode: no pre_tool hook loaded; every tool call "
+		    "runs]\n");
+}
+
 static void
 cmd_auto(struct ui *u, const char *arg)
 {
@@ -3298,6 +3309,7 @@ cmd_auto(struct ui *u, const char *arg)
 	ui_push(u, ST_META,
 	    "\n[auto mode on: tool calls run unless a hook blocks "
 	    "or asks]\n");
+	auto_warn_no_hook(u);
 }
 
 static void
@@ -3627,6 +3639,7 @@ cmd_agent(struct ui *u, const char *arg)
 				ui_push(
 				    u, ST_ERROR, "\nfailed to create agent\n");
 			} else {
+				auto_warn_no_hook(u);
 				clm_front_agent_connect_mcp(&u->fa, &fo);
 				free(u->agent_name);
 				u->agent_name = strdup(arg);
@@ -5521,6 +5534,7 @@ tui_run(const struct clm_cfg *cfg, const char *plugin_dir,
 	    "that you should not run yourself, ask the user to run it with "
 	    "\"! <command>\" and read the result from that message.");
 
+	auto_warn_no_hook(u);
 	clm_front_agent_connect_mcp(&u->fa, &fo);
 	clm_cli_wait_mcp_ready(loop, CLM_MCP_READY_WAIT_MS);
 

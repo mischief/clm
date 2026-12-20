@@ -1005,6 +1005,17 @@ mode_update(struct app *a)
 	gtk_widget_set_visible(GTK_WIDGET(a->mode), t != NULL);
 }
 
+/* Auto mode with no pre_tool hook runs every call; a guard plugin that
+ * failed to load would otherwise go unnoticed. */
+static void
+auto_warn_no_hook(struct app *a)
+{
+	if (a->auto_mode && clm_agent_pre_tool_hook_count(a->fa.agent) == 0)
+		notice(a,
+		    "auto mode: no pre_tool hook loaded; every tool call "
+		    "runs");
+}
+
 static void
 cmd_auto(struct app *a, const char *arg)
 {
@@ -1016,6 +1027,7 @@ cmd_auto(struct app *a, const char *arg)
 		notice(a,
 		    "auto mode on: tool calls run unless a hook blocks or "
 		    "asks");
+		auto_warn_no_hook(a);
 	}
 	mode_update(a);
 }
@@ -1711,6 +1723,7 @@ agent_start(struct app *a)
 			render_history(a, &restore);
 	}
 	session_log_prompt(a);
+	auto_warn_no_hook(a);
 	clm_front_agent_connect_mcp(&a->fa, &fo);
 	(void)clm_agent_check_connection(a->fa.agent);
 out:
@@ -1833,6 +1846,7 @@ cmd_agent(struct app *a, const char *arg)
 	g_free(a->model);
 	a->model = g_strdup(c->model);
 	tell_shell_escape(a);
+	auto_warn_no_hook(a);
 	clm_front_agent_connect_mcp(&a->fa, &fo);
 	/* The old log belongs to the old agent. */
 	session_close(a);

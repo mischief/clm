@@ -1457,6 +1457,30 @@ tests.config_error = function(url)
 	    "config_error: no prompt reaches the server")
 end
 
+tests.auto_no_hook = function(url)
+	-- Auto mode with no pre_tool hook stays on, runs the call without a
+	-- prompt, and warns that no hook is loaded.
+	local t = driver.new(BIN, url, { rows = 30, cols = 90,
+	    args = { "--auto" } })
+
+	t:wait_for("online", 8)
+	check(has(t:text(), "[auto]"), "auto_no_hook: auto mode stays on")
+	check(has(t:text(), "no pre_tool hook loaded"),
+	    "auto_no_hook: the tui warns that no hook is loaded")
+	t:send("shelltest please\r")
+	check(t:wait_for("ran 1 command", 15),
+	    "auto_no_hook: the call runs")
+	check(not has(t:text(), "allow tool"),
+	    "auto_no_hook: no permission prompt")
+	t:close()
+
+	local code, out = run_both({ BIN, "-u", url, "-m", "mock-model",
+	    "--auto", "-o", "shelltest please" }, {})
+	check(code == 0, "auto_no_hook: a one-shot run succeeds")
+	check(has(out, "no pre_tool hook loaded"),
+	    "auto_no_hook: a one-shot run warns that no hook is loaded")
+end
+
 tests.mcp_spawn_fail = function(url)
 	-- A stdio MCP server whose command does not exist: uv_spawn fails
 	-- after libuv has already put the client's pipe and process handles
@@ -1867,7 +1891,8 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"agent_switch",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
-	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error" }
+	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error",
+	"auto_no_hook" }
 
 local selected = {}
 for i = 1, #arg do
