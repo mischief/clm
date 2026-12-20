@@ -50,6 +50,17 @@ Both `build` and `build-asan` must compile with no warnings and pass
 when your change did not cause it. If you changed a parser, also run its
 fuzz target (see README.md).
 
+A bug fix needs a test that fails without the fix. Revert the fix, run
+the test, and see it fail for the reason in the bug. The test must
+check the behavior the bug names, not only that the program runs.
+
+A change that users can see updates its man page in `man/` in the same
+commit. Then run `sh man/docs-sync.sh mandoc man docs` and commit the
+changes in `docs/`.
+
+In the bug comment, give the test results for both `build` and
+`build-asan`, and say how you saw the new test fail.
+
 ### Tooling
 
 These require clang-tools-extra and cppcheck (ports on OpenBSD, standard
