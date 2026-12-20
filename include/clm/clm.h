@@ -367,6 +367,10 @@ struct clm_cfg {
 	 * do, so clm sends audio only on 1, from here or from the server.
 	 */
 	int audio;
+
+	/* Chat completions only: send an assistant reply's reasoning back
+	 * while its task runs. -1 no, 0 or 1 yes. */
+	int send_reasoning;
 };
 
 /*

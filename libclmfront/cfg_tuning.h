@@ -14,7 +14,7 @@ static inline void
 clm_cfg_apply_tuning(struct clm_lua_cfg *lcfg, const char *provider,
     const char *model, struct clm_cfg *cfg)
 {
-	int64_t size, tokens, pct, vision, files, audio;
+	int64_t size, tokens, pct, vision, files, audio, reasoning;
 
 	if (lcfg == NULL || cfg == NULL || provider == NULL)
 		return;
@@ -26,6 +26,8 @@ clm_cfg_apply_tuning(struct clm_lua_cfg *lcfg, const char *provider,
 	vision = clm_lua_cfg_provider_int(lcfg, provider, "vision", 0);
 	files = clm_lua_cfg_provider_int(lcfg, provider, "file_uploads", 0);
 	audio = clm_lua_cfg_provider_int(lcfg, provider, "audio", 0);
+	reasoning =
+	    clm_lua_cfg_provider_int(lcfg, provider, "send_reasoning", 0);
 
 	if (model != NULL) {
 		size = clm_lua_cfg_provider_model_int(
@@ -40,6 +42,8 @@ clm_cfg_apply_tuning(struct clm_lua_cfg *lcfg, const char *provider,
 		    lcfg, provider, model, "file_uploads", files);
 		audio = clm_lua_cfg_provider_model_int(
 		    lcfg, provider, model, "audio", audio);
+		reasoning = clm_lua_cfg_provider_model_int(
+		    lcfg, provider, model, "send_reasoning", reasoning);
 	}
 
 	cfg->context_size = size;
@@ -48,6 +52,7 @@ clm_cfg_apply_tuning(struct clm_lua_cfg *lcfg, const char *provider,
 	cfg->vision = vision > 0 ? 1 : vision < 0 ? -1 : 0;
 	cfg->file_uploads = files > 0 ? 1 : files < 0 ? -1 : 0;
 	cfg->audio = audio > 0 ? 1 : audio < 0 ? -1 : 0;
+	cfg->send_reasoning = reasoning < 0 ? -1 : 1;
 }
 
 #endif /* CLM_CFG_TUNING_H */

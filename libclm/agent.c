@@ -542,6 +542,7 @@ clm_agent_new(const struct clm_cfg *cfg, struct clm_host *host,
 		free(agent);
 		return r;
 	}
+	agent->llm->drop_reasoning = cfg->send_reasoning < 0;
 
 	if (cfg->system_prompt != NULL) {
 		agent->system_prompt_base = strdup(cfg->system_prompt);
@@ -659,6 +660,8 @@ clm_agent_free(struct clm_agent *agent)
 	agent_mute_callbacks(agent);
 	free(agent->pending_notify);
 	agent->pending_notify = NULL;
+	free(agent->batch_reasoning);
+	agent->batch_reasoning = NULL;
 	if (agent->inflight != NULL) {
 		struct clm_http_call *call = agent->inflight;
 
@@ -1078,6 +1081,9 @@ struct clm_async_turn {
 	size_t line_len, line_cap;
 	char *content; /* assembled assistant text */
 	size_t content_len, content_cap;
+	char *reasoning; /* assembled reasoning */
+	size_t reasoning_len, reasoning_cap;
+	bool reasoning_key;        /* the server sent "reasoning" */
 	struct stream_call *calls; /* assembled tool calls, by index */
 	size_t ncalls;
 	char *finish_reason; /* captured from the stream */
@@ -1113,6 +1119,7 @@ clm_async_turn_free(struct clm_async_turn *turn)
 	free(turn->body);
 	free(turn->line);
 	free(turn->content);
+	free(turn->reasoning);
 	free(turn->finish_reason);
 	for (i = 0; i < turn->ncalls; i++) {
 		free(turn->calls[i].id);
@@ -1250,6 +1257,10 @@ turn_reset_response(struct clm_async_turn *turn)
 	free(turn->content);
 	turn->content = NULL;
 	turn->content_len = turn->content_cap = 0;
+	free(turn->reasoning);
+	turn->reasoning = NULL;
+	turn->reasoning_len = turn->reasoning_cap = 0;
+	turn->reasoning_key = false;
 	free(turn->finish_reason);
 	turn->finish_reason = NULL;
 	for (i = 0; i < turn->ncalls; i++) {
@@ -2231,11 +2242,12 @@ emit_usage(struct clm_agent *agent, const struct clm_usage *usage)
  * record the assistant text and end the turn. tool_calls is borrowed (the
  * caller frees it after this returns; dispatch copies what it needs). When
  * streamed is true, on_assistant_text has already fired per delta, so the
- * text is recorded without re-firing.
+ * text is recorded without re-firing. The reply's reasoning, if any, is
+ * kept on its assistant message.
  */
 static void
 agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
-    const char *finish_reason, bool streamed)
+    const char *finish_reason, bool streamed, const struct clm_async_turn *turn)
 {
 	/* A content filter is not a successful empty answer.  The UI has
 	 * already received the finish notification, but complete the turn as an
@@ -2272,6 +2284,14 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		agent->state = CLM_STATE_CALLING_TOOL;
 		if (agent->cb_on_state)
 			agent->cb_on_state(agent->state, agent->cb_user);
+		free(agent->batch_reasoning);
+		agent->batch_reasoning = NULL;
+		if (turn->reasoning_len > 0) {
+			agent->batch_reasoning =
+			    strndup(turn->reasoning, turn->reasoning_len);
+			agent->batch_reasoning_len = turn->reasoning_len;
+			agent->batch_reasoning_key = turn->reasoning_key;
+		}
 		r = clm_tools_dispatch(agent, tool_calls);
 		if (r < 0)
 			agent_fail(agent, "failed to dispatch tools", r);
@@ -2302,6 +2322,11 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		m = clm_history_add_assistant_text(
 		    &agent->history, content, agent->compressor);
 		if (m == NULL) {
+			agent_fail(agent, "out of memory", -ENOMEM);
+			return;
+		}
+		if (clm_message_set_reasoning(m, turn->reasoning,
+		        turn->reasoning_len, turn->reasoning_key) < 0) {
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
@@ -2379,7 +2404,7 @@ stream_finalize(struct clm_async_turn *turn)
 	if (turn->have_usage)
 		emit_usage(agent, &turn->usage);
 	agent_finish(
-	    agent, tool_calls, turn->content, turn->finish_reason, true);
+	    agent, tool_calls, turn->content, turn->finish_reason, true, turn);
 	clm_async_turn_free(turn);
 }
 
@@ -2624,13 +2649,19 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 	{
 		cJSON *jreason = cJSON_GetObjectItemCaseSensitive(
 		    message, "reasoning_content");
-		if (jreason == NULL)
+		if (jreason == NULL) {
 			jreason = cJSON_GetObjectItemCaseSensitive(
 			    message, "reasoning");
-		if (jreason != NULL && cJSON_IsString(jreason) &&
-		    agent->cb_on_reasoning)
-			agent->cb_on_reasoning(
-			    cJSON_GetStringValue(jreason), agent->cb_user);
+			turn->reasoning_key = true;
+		}
+		if (jreason != NULL && cJSON_IsString(jreason)) {
+			const char *rt = cJSON_GetStringValue(jreason);
+
+			(void)sb_append(&turn->reasoning, &turn->reasoning_len,
+			    &turn->reasoning_cap, rt, strlen(rt));
+			if (agent->cb_on_reasoning)
+				agent->cb_on_reasoning(rt, agent->cb_user);
+		}
 	}
 
 	content = cJSON_GetObjectItemCaseSensitive(message, "content");
@@ -2646,7 +2677,7 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 	chain_note_response(agent, turn->parsed, turn->history_msgs);
 	agent_finish(agent, tool_calls,
 	    content ? cJSON_GetStringValue(content) : NULL,
-	    response_finish_reason(turn->parsed), false);
+	    response_finish_reason(turn->parsed), false, turn);
 	clm_async_turn_free(turn);
 }
 
@@ -2843,14 +2874,22 @@ stream_handle_line(struct clm_async_turn *turn)
 	{
 		cJSON *jr = cJSON_GetObjectItemCaseSensitive(
 		    delta, "reasoning_content");
-		if (jr == NULL)
+		if (jr == NULL) {
 			jr = cJSON_GetObjectItemCaseSensitive(
 			    delta, "reasoning");
+			if (cJSON_IsString(jr))
+				turn->reasoning_key = true;
+		}
 		if (jr != NULL && cJSON_IsString(jr)) {
 			const char *rt = cJSON_GetStringValue(jr);
-			if (rt != NULL && rt[0] != '\0' &&
-			    agent->cb_on_reasoning)
-				agent->cb_on_reasoning(rt, agent->cb_user);
+			if (rt != NULL && rt[0] != '\0') {
+				(void)sb_append(&turn->reasoning,
+				    &turn->reasoning_len, &turn->reasoning_cap,
+				    rt, strlen(rt));
+				if (agent->cb_on_reasoning)
+					agent->cb_on_reasoning(
+					    rt, agent->cb_user);
+			}
 		}
 	}
 
@@ -3675,6 +3714,7 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 	agent->llm->provider = cfg->provider;
 	agent->llm->disable_parallel_tool_calls =
 	    cfg->disable_parallel_tool_calls;
+	agent->llm->drop_reasoning = cfg->send_reasoning < 0;
 
 	free(agent->models_url);
 	free(agent->props_url);

@@ -87,6 +87,11 @@ struct clm_message {
 	struct clm_tool_call_list tool_calls;
 	struct clm_attachment *attachments;
 	size_t n_attachments;
+	/* Assistant only: the reasoning the model sent with this reply, or
+	 * NULL. reasoning_key is the field name the server used for it:
+	 * "reasoning_content" when false, "reasoning" when true. */
+	char *reasoning;
+	bool reasoning_key;
 	TAILQ_ENTRY(clm_message) entries;
 };
 
@@ -209,6 +214,9 @@ CLM_API int clm_history_compact_within(struct clm_history *h,
  * "messages" field of a chat/completions request. Caller owns the returned
  * object (cJSON_Delete). Returns NULL on failure.
  *
+ * An assistant message after the last user message carries its reasoning,
+ * under the field name the server used. Older reasoning is left out.
+ *
  * The tree borrows the history's own strings, so it must not outlive the
  * history it came from, and nothing may modify the strings it points at.
  *
@@ -240,5 +248,11 @@ CLM_API cJSON *clm_message_to_json_full(
  */
 CLM_API int clm_message_from_json(
     struct clm_history *h, const cJSON *obj, const struct clm_compressor *cz);
+
+/* Set the reasoning of an assistant message to a copy of len bytes of text;
+ * NULL or empty clears it. key_reasoning: the server named the field
+ * "reasoning", not "reasoning_content". Returns 0, -EINVAL or -ENOMEM. */
+CLM_API int clm_message_set_reasoning(
+    struct clm_message *m, const char *text, size_t len, bool key_reasoning);
 
 #endif /* CLM_HISTORY_H */

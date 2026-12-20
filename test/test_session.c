@@ -67,6 +67,13 @@ test_message_roundtrip(void)
 	clm_history_init(&in);
 	clm_history_init(&out);
 	fill_history(&in);
+	m = TAILQ_NEXT(TAILQ_NEXT(TAILQ_FIRST(&in), entries), entries);
+	CHECK(clm_message_set_reasoning(
+	          (struct clm_message *)m, "step one", 8, false) == 0,
+	    "set reasoning on the tool-call message");
+	CHECK(clm_message_set_reasoning(
+	          TAILQ_LAST(&in, clm_history), "step two", 8, true) == 0,
+	    "set reasoning on the last reply");
 
 	TAILQ_FOREACH(m, &in, entries)
 	{
@@ -92,6 +99,9 @@ test_message_roundtrip(void)
 	r = TAILQ_NEXT(r, entries);
 	CHECK(r->role == CLM_ROLE_ASSISTANT, "assistant tool-call role");
 	CHECK(r->content == NULL, "tool-call message has no content");
+	CHECK(r->reasoning != NULL && strcmp(r->reasoning, "step one") == 0 &&
+	        !r->reasoning_key,
+	    "tool-call reasoning survives");
 	{
 		const struct clm_tool_call *tc = TAILQ_FIRST(&r->tool_calls);
 		CHECK(tc != NULL && strcmp(tc->id, "call_1") == 0 &&
@@ -114,6 +124,9 @@ test_message_roundtrip(void)
 	CHECK(r->role == CLM_ROLE_ASSISTANT, "assistant text role");
 	CHECK(strcmp(r->content, "there are two files") == 0,
 	    "assistant text survives");
+	CHECK(r->reasoning != NULL && strcmp(r->reasoning, "step two") == 0 &&
+	        r->reasoning_key,
+	    "reasoning and its field name survive");
 
 	clm_history_free(&in);
 	clm_history_free(&out);

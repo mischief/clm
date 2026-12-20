@@ -171,6 +171,20 @@ The tool that produced the result.
 Present on
 .Qq tool
 messages.
+.It Va reasoning
+The reasoning the model sent with this reply.
+Present on assistant messages from a model that sends reasoning.
+A resumed session sends it back like a live one: see
+.Va send_reasoning
+in
+.Xr clm-config 5 .
+.It Va reasoning_key
+Always
+.Qq reasoning .
+Present when the server named the reasoning field
+.Va reasoning
+instead of
+.Va reasoning_content .
 .El
 .Pp
 The system prompt is not written as a message.

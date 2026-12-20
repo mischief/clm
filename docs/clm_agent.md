@@ -154,6 +154,12 @@ CLM\_AGENT(3) - Library Functions Manual
 *const cJSON \*obj*,
 *const struct clm\_compressor \*cz*);
 
+*int*  
+**clm\_message\_set\_reasoning**(*struct clm\_message \*m*,
+*const char \*text*,
+*size\_t len*,
+*bool key\_reasoning*);
+
 *enum clm\_provider*  
 **clm\_provider\_from\_str**(*const char \*kind*);
 
@@ -577,6 +583,32 @@ parses such an object and appends the message it describes to
 Together they are the round-trip used by
 [clm(1)](clm.md)'s
 session persistence.
+
+**clm\_message\_set\_reasoning**()
+sets the reasoning of an assistant message to a copy of the first
+*len*
+bytes of
+*text*,
+or clears it when
+*text*
+is
+`NULL`
+or
+*len*
+is 0.
+*key\_reasoning*
+is true when the server named the field
+*reasoning*
+instead of
+*reasoning\_content*.
+The agent sets it on each reply that carries reasoning.
+An OpenAI-compatible request repeats the reasoning of the assistant
+messages after the last user message.
+It returns 0, or
+`EINVAL`
+negated for a message that is not an assistant message, or
+`ENOMEM`
+negated.
 
 **clm\_agent\_set\_effort**()
 sets the reasoning effort sent with every later request

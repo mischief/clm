@@ -987,21 +987,23 @@ test_cfg_libs(void)
 static void
 test_cfg_tuning(void)
 {
-	static const char cfg_lua[] =
-	    "return {\n"
-	    "  providers = {\n"
-	    "    p = {\n"
-	    "      url = 'http://127.0.0.1:0/v1',\n"
-	    "      context_size = 200000,\n"
-	    "      autocompact_pct = 40,\n"
-	    "      autocompact_tokens = 1000,\n"
-	    "      models = {\n"
-	    "        picky = { autocompact_pct = 75 },\n"
-	    "        plain = {},\n"
-	    "      },\n"
-	    "    },\n"
-	    "  },\n"
-	    "}\n";
+	static const char cfg_lua[] = "return {\n"
+	                              "  providers = {\n"
+	                              "    p = {\n"
+	                              "      url = 'http://127.0.0.1:0/v1',\n"
+	                              "      context_size = 200000,\n"
+	                              "      autocompact_pct = 40,\n"
+	                              "      autocompact_tokens = 1000,\n"
+	                              "      models = {\n"
+	                              "        picky = {\n"
+	                              "          autocompact_pct = 75,\n"
+	                              "          send_reasoning = false,\n"
+	                              "        },\n"
+	                              "        plain = {},\n"
+	                              "      },\n"
+	                              "    },\n"
+	                              "  },\n"
+	                              "}\n";
 	char path[TEST_TMPL_MAX];
 	test_tmpl(path, sizeof(path), "clm-tuning-XXXXXX");
 	struct clm_lua_cfg *lcfg;
@@ -1036,12 +1038,15 @@ test_cfg_tuning(void)
 	    "tuning: provider autocompact_pct reaches a model without one");
 	CHECK(cfg.autocompact_tokens == 1000,
 	    "tuning: provider autocompact_tokens reaches a model without one");
+	CHECK(cfg.send_reasoning == 1, "tuning: reasoning is sent by default");
 
 	/* An entry of its own wins, key by key. */
 	memset(&cfg, 0, sizeof(cfg));
 	clm_cfg_apply_tuning(lcfg, "p", "picky", &cfg);
 	CHECK(cfg.autocompact_pct == 75,
 	    "tuning: a model entry overrides the provider value");
+	CHECK(cfg.send_reasoning == -1,
+	    "tuning: send_reasoning = false turns reasoning off");
 	CHECK(cfg.context_size == 200000,
 	    "tuning: keys it does not set still come from the provider");
 

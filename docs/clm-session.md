@@ -215,6 +215,24 @@ Present on
 "tool"
 messages.
 
+*reasoning*
+
+The reasoning the model sent with this reply.
+Present on assistant messages from a model that sends reasoning.
+A resumed session sends it back like a live one: see
+*send\_reasoning*
+in
+[clm-config(5)](clm-config.md).
+
+*reasoning\_key*
+
+Always
+"reasoning".
+Present when the server named the reasoning field
+*reasoning*
+instead of
+*reasoning\_content*.
+
 The system prompt is not written as a message.
 It is rebuilt from the configuration when the session resumes, so a
 change to the prompt or to the tool set takes effect on the next run.

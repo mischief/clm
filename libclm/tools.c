@@ -1572,6 +1572,13 @@ clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
 		inv_compute_limits(inv);
 	}
 
+	if (agent->batch_reasoning != NULL &&
+	    clm_message_set_reasoning(amsg, agent->batch_reasoning,
+	        agent->batch_reasoning_len, agent->batch_reasoning_key) < 0)
+		batch->status = -ENOMEM;
+	free(agent->batch_reasoning);
+	agent->batch_reasoning = NULL;
+
 	/* After the loop so the emitted message carries all its tool_calls. */
 	clm_agent_emit_message(agent, amsg);
 

@@ -384,6 +384,30 @@ An image whose upload fails is sent inline.
 The session log keeps each image itself, so a resumed session uploads
 its images again.
 
+*send\_reasoning*
+
+Whether to send the model's reasoning back to it:
+`true`
+(the default)
+or
+`false`.
+clm keeps the reasoning of each reply in the history and the session
+log.
+With an
+"openai"
+provider, each request repeats the reasoning of the replies after the
+last user message, under the field name the server used:
+*reasoning\_content*
+or
+*reasoning*.
+The model then keeps what it worked out between tool calls, and the
+server's prompt cache stays valid.
+Reasoning of earlier tasks is not sent.
+Set
+`false`
+for a server or chat template that rejects the field.
+The Anthropic and Responses providers do not send it.
+
 *effort*
 
 Reasoning effort for this model, overriding the provider-wide

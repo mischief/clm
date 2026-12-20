@@ -117,6 +117,11 @@ struct clm_agent {
 	time_t
 	    last_time_stamp; /* wall clock of the last injected time context */
 	struct clm_tool_batch *active_batch;
+	/* Reasoning of the reply whose tool calls are being dispatched, for
+	 * clm_tools_dispatch to put on the assistant message. */
+	char *batch_reasoning;
+	size_t batch_reasoning_len;
+	bool batch_reasoning_key;
 
 	/* Token-bucket rate limiter for tool dispatch (NULL = unlimited). */
 	struct clm_ratelimit *tool_rl;

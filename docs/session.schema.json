@@ -124,6 +124,14 @@
         "tool_name": {
           "description": "Tool that produced the result. Tool messages only.",
           "type": "string"
+        },
+        "reasoning": {
+          "description": "The reasoning the model sent with this reply. Assistant messages only.",
+          "type": "string"
+        },
+        "reasoning_key": {
+          "description": "The field name the server used for the reasoning, when it was not reasoning_content.",
+          "const": "reasoning"
         }
       },
       "allOf": [

@@ -28,7 +28,8 @@ struct tstate {
 	int vision;
 	int audio;
 	int file_uploads; /* also points base_url at /v1/messages */
-	int fast_timers;  /* host timers fire 100 times sooner */
+	int send_reasoning;
+	int fast_timers; /* host timers fire 100 times sooner */
 	const char *system_prompt;
 	const char *system_prompt_suffix;
 	const char *effort;
@@ -255,6 +256,7 @@ make_agent(struct tstate *st, int port)
 	cfg.vision = st->vision;
 	cfg.audio = st->audio;
 	cfg.file_uploads = st->file_uploads;
+	cfg.send_reasoning = st->send_reasoning;
 	cfg.model = "test-model";
 	cfg.stream = st->stream;
 	cfg.system_prompt = st->system_prompt;
@@ -2766,6 +2768,119 @@ test_stream_tool(uv_loop_t *loop)
 	CHECK(canned_last_request(srv) != NULL &&
 	        strstr(canned_last_request(srv), "hello") != NULL,
 	    "tool result fed back");
+
+	teardown(&st, srv);
+}
+
+/* Request i holds needle. */
+static bool
+request_has(struct canned_server *srv, size_t i, const char *needle)
+{
+	const char *req = canned_request(srv, i, NULL);
+
+	return req != NULL && strstr(req, needle) != NULL;
+}
+
+/* A streamed reply's reasoning goes back with its tool call in the same
+ * task, and not after the next user message. */
+static void
+test_reasoning_resent(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+
+	st.loop = loop;
+	st.stream = 1;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+
+	canned_reply(srv,
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":"
+	    "\"PLAN_\"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":"
+	    "\"ONE\"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{"
+	    "\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{"
+	    "\"name\":\"echo_hello\",\"arguments\":\"{}\"}}]}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":"
+	    "\"tool_calls\"}]}\n\n"
+	    "data: [DONE]\n\n");
+	canned_reply(srv,
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":"
+	    "\"PLAN_TWO\"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":"
+	    "\"done\"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":"
+	    "\"stop\"}]}\n\n"
+	    "data: [DONE]\n\n");
+	canned_stream_text(srv, "next ", "answer");
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0, "reasoning: the tool turn succeeds");
+	CHECK(request_has(srv, 1, "\"reasoning_content\":\"PLAN_ONE\""),
+	    "reasoning: the tool call's reasoning goes back in its task");
+
+	st.turn_done = 0;
+	CHECK(clm_agent_submit(st.agent, "another task") == 0, "submit 2");
+	run_until_done(&st);
+	CHECK(canned_request_count(srv) == 3, "reasoning: three requests");
+	CHECK(!request_has(srv, 2, "PLAN_ONE") &&
+	        !request_has(srv, 2, "PLAN_TWO"),
+	    "reasoning: a new user message drops the earlier reasoning");
+
+	teardown(&st, srv);
+}
+
+/* A server that names the field "reasoning" gets it back by that name;
+ * send_reasoning -1 sends none. */
+static void
+test_reasoning_key_and_off(uv_loop_t *loop, int send_reasoning)
+{
+	static const char *call =
+	    "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+	    "null,\"reasoning\":\"PLAN_KEY\",\"tool_calls\":[{\"id\":\"c1\","
+	    "\"type\":\"function\",\"function\":{\"name\":\"echo_hello\","
+	    "\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}";
+	static const char *done =
+	    "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+	    "\"done\"},\"finish_reason\":\"stop\"}]}";
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+
+	st.loop = loop;
+	st.send_reasoning = send_reasoning;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply(srv, call);
+	canned_reply(srv, done);
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0, "reasoning key: the turn succeeds");
+	if (send_reasoning < 0)
+		CHECK(!request_has(srv, 1, "PLAN_KEY"),
+		    "reasoning off: no reasoning goes back");
+	else
+		CHECK(request_has(srv, 1, "\"reasoning\":\"PLAN_KEY\"") &&
+		        !request_has(srv, 1, "reasoning_content"),
+		    "reasoning key: it goes back under the server's name");
 
 	teardown(&st, srv);
 }
@@ -5648,6 +5763,9 @@ test_agent_suite(void *arg)
 	test_stream_text(&loop);
 	test_stream_cancel_keeps_text(&loop);
 	test_stream_tool(&loop);
+	test_reasoning_resent(&loop);
+	test_reasoning_key_and_off(&loop, 0);
+	test_reasoning_key_and_off(&loop, -1);
 	test_stream_meta(&loop);
 	test_stream_split_timings(&loop);
 	test_responses_stream(&loop);

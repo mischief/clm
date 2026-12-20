@@ -139,6 +139,13 @@
 .Fa "const cJSON *obj"
 .Fa "const struct clm_compressor *cz"
 .Fc
+.Ft int
+.Fo clm_message_set_reasoning
+.Fa "struct clm_message *m"
+.Fa "const char *text"
+.Fa "size_t len"
+.Fa "bool key_reasoning"
+.Fc
 .Ft "enum clm_provider"
 .Fn clm_provider_from_str "const char *kind"
 .Ft "enum clm_agent_state"
@@ -559,6 +566,32 @@ parses such an object and appends the message it describes to
 Together they are the round-trip used by
 .Xr clm 1 Ns 's
 session persistence.
+.Pp
+.Fn clm_message_set_reasoning
+sets the reasoning of an assistant message to a copy of the first
+.Fa len
+bytes of
+.Fa text ,
+or clears it when
+.Fa text
+is
+.Dv NULL
+or
+.Fa len
+is 0.
+.Fa key_reasoning
+is true when the server named the field
+.Va reasoning
+instead of
+.Va reasoning_content .
+The agent sets it on each reply that carries reasoning.
+An OpenAI-compatible request repeats the reasoning of the assistant
+messages after the last user message.
+It returns 0, or
+.Er EINVAL
+negated for a message that is not an assistant message, or
+.Er ENOMEM
+negated.
 .Pp
 .Fn clm_agent_set_effort
 sets the reasoning effort sent with every later request

@@ -185,6 +185,17 @@ openai_build_request(
 	if (carry_tool_images(
 	        cJSON_GetObjectItemCaseSensitive(req, "messages")) < 0)
 		goto fail;
+	if (llm->drop_reasoning) {
+		cJSON *m;
+
+		cJSON_ArrayForEach(
+		    m, cJSON_GetObjectItemCaseSensitive(req, "messages"))
+		{
+			cJSON_DeleteItemFromObjectCaseSensitive(
+			    m, "reasoning_content");
+			cJSON_DeleteItemFromObjectCaseSensitive(m, "reasoning");
+		}
+	}
 
 	jstream = cJSON_CreateBool(stream);
 	if (jstream == NULL)
