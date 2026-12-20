@@ -255,6 +255,11 @@ shows all again.
 The session keeps the agent profile it ran under, unless
 .Fl a
 names another.
+It also keeps the model and provider from its last model record, unless
+.Fl m
+or
+.Fl -provider
+names another.
 The system prompt is built again from that profile and the current
 configuration.
 Sessions are logged automatically to

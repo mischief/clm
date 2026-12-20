@@ -949,25 +949,36 @@ pick_session(void)
 	return id;
 }
 
-/* The agent profile a saved session ran under, malloc'd, or NULL. */
-static char *
-session_agent(const char *id)
+/* The agent profile and last model a saved session ran under, malloc'd,
+ * or NULL. A model record updates meta while loading, so these name the
+ * last model used rather than the one the session started with. */
+static void
+session_settings(const char *id, char **agent, char **model, char **provider)
 {
 	struct clm_history h;
 	cJSON *meta = NULL;
-	char *agent = NULL;
-	const char *a;
+	const char *s;
 
+	*agent = NULL;
+	*model = NULL;
+	*provider = NULL;
 	clm_history_init(&h);
 	if (clm_session_load(NULL, id, &h, &meta) == 0) {
-		a = cJSON_GetStringValue(
+		s = cJSON_GetStringValue(
 		    cJSON_GetObjectItemCaseSensitive(meta, "agent"));
-		if (a != NULL)
-			agent = strdup(a);
+		if (s != NULL)
+			*agent = strdup(s);
+		s = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(meta, "model"));
+		if (s != NULL)
+			*model = strdup(s);
+		s = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(meta, "provider"));
+		if (s != NULL)
+			*provider = strdup(s);
 	}
 	cJSON_Delete(meta);
 	clm_history_free(&h);
-	return agent;
 }
 
 /*
@@ -1735,6 +1746,8 @@ main(int argc, char *argv[])
 
 	autofree char *picked = NULL;
 	autofree char *resumed_agent = NULL;
+	autofree char *resumed_model = NULL;
+	autofree char *resumed_provider = NULL;
 	const char *cli_effort = NULL;
 
 	enum { OPT_PROVIDER = 256, OPT_ALLOW_ALL, OPT_AUTO, OPT_EFFORT };
@@ -1856,14 +1869,23 @@ main(int argc, char *argv[])
 	}
 
 	/* Find the session before the agent profile loads: a resumed session
-	 * keeps the agent it ran under, unless -a names another. */
+	 * keeps the agent and last model it ran under, unless the command line
+	 * names replacements. */
 	if (resume && daemon_prompt == NULL && oneshot == NULL && !headless &&
 	    isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) &&
 	    resume_resolve(&resume_id, &picked) < 0)
 		return 1;
-	if (resume && resume_id != NULL && agent_name == NULL) {
-		resumed_agent = session_agent(resume_id);
-		agent_name = resumed_agent;
+	if (resume && resume_id != NULL &&
+	    (agent_name == NULL || model_name == NULL)) {
+		session_settings(resume_id, &resumed_agent, &resumed_model,
+		    &resumed_provider);
+		if (agent_name == NULL)
+			agent_name = resumed_agent;
+		if (model_name == NULL) {
+			model_name = resumed_model;
+			if (provider_name == NULL)
+				provider_name = resumed_provider;
+		}
 	}
 
 	/* Load config early so agent profile + model/provider inform cfg. */

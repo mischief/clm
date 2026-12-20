@@ -277,6 +277,11 @@ The process exits 0 if the turn completed successfully, or 1 otherwise.
 	The session keeps the agent profile it ran under, unless
 	**-a**
 	names another.
+	It also keeps the model and provider from its last model record, unless
+	**-m**
+	or
+	**--provider**
+	names another.
 	The system prompt is built again from that profile and the current
 	configuration.
 	Sessions are logged automatically to

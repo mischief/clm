@@ -7,11 +7,12 @@
   "required": ["type"],
   "oneOf": [
     { "$ref": "#/$defs/meta" },
+    { "$ref": "#/$defs/model" },
     { "$ref": "#/$defs/msg" },
     { "$ref": "#/$defs/prompt" },
     {
       "description": "Forward compatibility: a record type written by a newer clm.",
-      "not": { "properties": { "type": { "enum": ["meta", "msg", "prompt"] } } }
+      "not": { "properties": { "type": { "enum": ["meta", "model", "msg", "prompt"] } } }
     }
   ],
   "$defs": {
@@ -33,15 +34,36 @@
           "type": "integer"
         },
         "model": {
-          "description": "Model name at creation. Listing only; not restored on resume.",
+          "description": "Model name at creation. Listing metadata; the last model record controls a resumed connection.",
           "type": "string"
         },
         "provider": {
-          "description": "Provider name at creation. Listing only; not restored on resume.",
+          "description": "Provider name at creation. Listing metadata; the last model record controls a resumed connection.",
           "type": "string"
         },
         "agent": {
           "description": "Agent profile the session runs under. Listing only.",
+          "type": "string"
+        }
+      }
+    },
+    "model": {
+      "title": "model record",
+      "description": "A model or provider switch. The last such record controls the connection when the session resumes, unless the command line overrides it.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "model" },
+        "ts": {
+          "description": "Switch time, seconds since the epoch.",
+          "type": "number"
+        },
+        "model": {
+          "description": "The new wire model name.",
+          "type": "string"
+        },
+        "provider": {
+          "description": "The provider connection name.",
           "type": "string"
         }
       }

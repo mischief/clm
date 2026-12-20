@@ -946,6 +946,17 @@ tests.session = function(url)
 	    "session: log starts with a meta line")
 	check(has(log, "show me fruit"), "session: the user prompt was logged")
 
+	-- A later model record must win over the creation metadata. Check the
+	-- request itself: a replayed transcript alone cannot show this.
+	local path = SESSIONS .. "/" .. file
+	local out = io.open(path, "a")
+	must(out ~= nil, "session: could not update the test log")
+	out:write('\n{"type":"model","model":"other-model",'
+	    .. '"provider":"mock"}\n')
+	out:close()
+
+	local reqlog = STATE_HOME .. "/resume-model-requests.jsonl"
+	mock.request_log(reqlog)
 	t = driver.new(BIN, url, { rows = 24, cols = 70,
 	    args = { "--resume", sid:sub(-8) } })
 	must(t:wait_for("resumed session", 10), "no resume banner")
@@ -959,6 +970,16 @@ tests.session = function(url)
 	check(t:wait_for("Yellow", 15),
 	    "resume: a follow-up turn works after resuming")
 	t:close()
+	mock.request_log(nil)
+	local resumed_model = nil
+	for ln in (read_file(reqlog) or ""):gmatch("[^\n]+") do
+		local req = json.decode(ln)
+		if req.model ~= nil then
+			resumed_model = req.model
+		end
+	end
+	check(resumed_model == "other-model",
+	    "resume: the follow-up request uses the last switched model")
 end
 
 tests.resume_collapse = function(url)

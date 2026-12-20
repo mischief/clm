@@ -85,9 +85,44 @@ Optional.
 Name of the agent profile the session runs under.
 Optional.
 
-The optional fields are recorded for the session listing only.
-Nothing reads them back into the conversation, so resuming a session
-under a different model or provider works.
+The optional fields at creation are recorded for the session listing.
+They do not directly configure a resumed connection: a later model record,
+if present, supplies the model and provider instead.
+The agent profile is loaded separately, unless
+**-a**
+names another.
+
+## The model record
+
+A model record records a switch made with
+**/model**
+or
+**/provider**.
+It is appended when the connection changes and kept when compaction
+rewrites the log.
+
+*type*
+
+Always
+"model".
+
+*ts*
+
+Switch time, seconds since the epoch.
+
+*model*
+
+The new wire model name.
+Optional.
+
+*provider*
+
+The provider connection name.
+Optional.
+
+When a session resumes, the last model record supplies the model and
+provider, unless the command line names them.
+The meta record remains the creation metadata used by the session listing.
 
 ## The prompt record
 

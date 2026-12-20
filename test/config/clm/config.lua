@@ -10,6 +10,7 @@ return {
             context_size = 100000,
             models = {
                 ["mock-model"] = {},
+                ["other-model"] = {},
             },
         },
     },
