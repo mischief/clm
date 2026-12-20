@@ -1005,19 +1005,6 @@ mode_update(struct app *a)
 	gtk_widget_set_visible(GTK_WIDGET(a->mode), t != NULL);
 }
 
-/* Auto mode without a pre_tool hook would be plain allow-all. */
-static void
-auto_check_hooks(struct app *a)
-{
-	if (!a->auto_mode || clm_agent_pre_tool_hook_count(a->fa.agent) > 0)
-		return;
-	a->auto_mode = false;
-	notice(a,
-	    "auto mode off: no plugin with a pre_tool hook, such as "
-	    "jev_guard");
-	mode_update(a);
-}
-
 static void
 cmd_auto(struct app *a, const char *arg)
 {
@@ -1026,11 +1013,9 @@ cmd_auto(struct app *a, const char *arg)
 		notice(a, "auto mode off: tool calls ask");
 	} else {
 		a->auto_mode = true;
-		auto_check_hooks(a);
-		if (a->auto_mode)
-			notice(a,
-			    "auto mode on: tool calls run unless a hook "
-			    "blocks or asks");
+		notice(a,
+		    "auto mode on: tool calls run unless a hook blocks or "
+		    "asks");
 	}
 	mode_update(a);
 }
@@ -1726,7 +1711,6 @@ agent_start(struct app *a)
 			render_history(a, &restore);
 	}
 	session_log_prompt(a);
-	auto_check_hooks(a);
 	clm_front_agent_connect_mcp(&a->fa, &fo);
 	(void)clm_agent_check_connection(a->fa.agent);
 out:
@@ -1849,7 +1833,6 @@ cmd_agent(struct app *a, const char *arg)
 	g_free(a->model);
 	a->model = g_strdup(c->model);
 	tell_shell_escape(a);
-	auto_check_hooks(a);
 	clm_front_agent_connect_mcp(&a->fa, &fo);
 	/* The old log belongs to the old agent. */
 	session_close(a);

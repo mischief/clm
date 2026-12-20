@@ -111,8 +111,8 @@ usage(const char *prog)
 	    "      --allow-all-tools run every tool call without asking; for\n"
 	    "                        an agent nobody is watching, in a\n"
 	    "                        directory you can afford to lose\n"
-	    "      --auto            run tool calls without asking, but let a\n"
-	    "                        pre_tool hook plugin (jev_guard) block\n"
+	    "      --auto            run tool calls without asking; a hook\n"
+	    "                        plugin, such as jev_guard, can block\n"
 	    "                        them or ask\n"
 	    "  -r, --resume [ID]     resume a saved session in the TUI; with "
 	    "no ID,\n"
@@ -2205,22 +2205,6 @@ main(int argc, char *argv[])
 			    resume_id, drepaired);
 	}
 	clm_history_free(&restore);
-	/* Auto mode without a hook would be plain allow-all. */
-	if (auto_mode && clm_agent_pre_tool_hook_count(state->fa.agent) == 0) {
-		clm_dprintf(STDERR_FILENO,
-		    "error: auto mode needs a plugin with a pre_tool "
-		    "hook, such as jev_guard\n");
-		clm_front_agent_stop(&state->fa);
-		clm_host_uv_free(state->host);
-		(void)clm_drain_loop(loop);
-		free(state);
-		if (scratch != NULL)
-			(void)rmdir(scratch);
-		clm_lua_cfg_free_str_list(volatile_tools);
-		clm_lua_cfg_free(lcfg);
-		free(spec_provider);
-		return 1;
-	}
 	clm_front_agent_connect_mcp(&state->fa, fo);
 	clm_cli_wait_mcp_ready(loop, CLM_MCP_READY_WAIT_MS);
 

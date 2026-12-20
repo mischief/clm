@@ -3284,18 +3284,6 @@ cmd_session(struct ui *u)
 	ui_push(u, ST_META, line);
 }
 
-/* Auto mode without a pre_tool hook would be plain allow-all. */
-static void
-auto_check_hooks(struct ui *u)
-{
-	if (!u->auto_mode || clm_agent_pre_tool_hook_count(u->fa.agent) > 0)
-		return;
-	u->auto_mode = false;
-	ui_push(u, ST_ERROR,
-	    "\n[auto mode off: no plugin with a pre_tool hook, such as "
-	    "jev_guard]\n");
-}
-
 static void
 cmd_auto(struct ui *u, const char *arg)
 {
@@ -3307,11 +3295,9 @@ cmd_auto(struct ui *u, const char *arg)
 		return;
 	}
 	u->auto_mode = true;
-	auto_check_hooks(u);
-	if (u->auto_mode)
-		ui_push(u, ST_META,
-		    "\n[auto mode on: tool calls run unless a hook blocks "
-		    "or asks]\n");
+	ui_push(u, ST_META,
+	    "\n[auto mode on: tool calls run unless a hook blocks "
+	    "or asks]\n");
 }
 
 static void
@@ -3641,7 +3627,6 @@ cmd_agent(struct ui *u, const char *arg)
 				ui_push(
 				    u, ST_ERROR, "\nfailed to create agent\n");
 			} else {
-				auto_check_hooks(u);
 				clm_front_agent_connect_mcp(&u->fa, &fo);
 				free(u->agent_name);
 				u->agent_name = strdup(arg);
@@ -5536,7 +5521,6 @@ tui_run(const struct clm_cfg *cfg, const char *plugin_dir,
 	    "that you should not run yourself, ask the user to run it with "
 	    "\"! <command>\" and read the result from that message.");
 
-	auto_check_hooks(u);
 	clm_front_agent_connect_mcp(&u->fa, &fo);
 	clm_cli_wait_mcp_ready(loop, CLM_MCP_READY_WAIT_MS);
 
