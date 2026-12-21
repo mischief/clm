@@ -586,7 +586,18 @@ instead of
 .Va reasoning_content .
 The agent sets it on each chat completions reply that carries reasoning.
 An OpenAI-compatible request repeats the reasoning of the assistant
-messages after the last user message.
+messages as the
+.Va send_reasoning
+field of
+.Vt struct clm_cfg
+selects:
+.Dv CLM_REASONING_ALL
+.Pq or 0
+for all of them,
+.Dv CLM_REASONING_TASK
+for those after the last user message, or
+.Dv CLM_REASONING_NONE
+for none.
 It returns 0, or
 .Er EINVAL
 negated for a message that is not an assistant message, or

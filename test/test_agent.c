@@ -2796,16 +2796,19 @@ request_has(struct canned_server *srv, size_t i, const char *needle)
 }
 
 /* A streamed reply's reasoning goes back with its tool call in the same
- * task, and not after the next user message. */
+ * task. After the next user message it goes back too, unless
+ * send_reasoning is CLM_REASONING_TASK. */
 static void
-test_reasoning_resent(uv_loop_t *loop)
+test_reasoning_resent(uv_loop_t *loop, int send_reasoning)
 {
+	bool task = send_reasoning == CLM_REASONING_TASK;
 	struct tstate st = {0};
 	struct canned_server *srv;
 	struct clm_tool_def def = {0};
 
 	st.loop = loop;
 	st.stream = 1;
+	st.send_reasoning = send_reasoning;
 	srv = canned_start(loop);
 	CHECK(srv != NULL, "canned_start");
 
@@ -2847,9 +2850,16 @@ test_reasoning_resent(uv_loop_t *loop)
 	CHECK(clm_agent_submit(st.agent, "another task") == 0, "submit 2");
 	run_until_done(&st);
 	CHECK(canned_request_count(srv) == 3, "reasoning: three requests");
-	CHECK(!request_has(srv, 2, "PLAN_ONE") &&
-	        !request_has(srv, 2, "PLAN_TWO"),
-	    "reasoning: a new user message drops the earlier reasoning");
+	if (task)
+		CHECK(!request_has(srv, 2, "PLAN_ONE") &&
+		        !request_has(srv, 2, "PLAN_TWO"),
+		    "reasoning task: a new user message drops the reasoning");
+	else
+		CHECK(
+		    request_has(srv, 2, "\"reasoning_content\":\"PLAN_ONE\"") &&
+		        request_has(
+		            srv, 2, "\"reasoning_content\":\"PLAN_TWO\""),
+		    "reasoning: earlier tasks keep their reasoning");
 
 	teardown(&st, srv);
 }
@@ -5781,7 +5791,8 @@ test_agent_suite(void *arg)
 	test_stream_text(&loop);
 	test_stream_cancel_keeps_text(&loop);
 	test_stream_tool(&loop);
-	test_reasoning_resent(&loop);
+	test_reasoning_resent(&loop, 0);
+	test_reasoning_resent(&loop, CLM_REASONING_TASK);
 	test_reasoning_key_and_off(&loop, 0);
 	test_reasoning_key_and_off(&loop, -1);
 	test_stream_meta(&loop);

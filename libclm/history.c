@@ -1075,8 +1075,8 @@ clm_tool_call_to_json(const struct clm_tool_call *tc)
 }
 
 static cJSON *
-clm_message_to_json(const struct clm_message *m,
-    const struct clm_compressor *cz, bool with_reasoning)
+clm_message_to_json(
+    const struct clm_message *m, const struct clm_compressor *cz)
 {
 	json_cleanup cJSON *msg = NULL;
 	msg = cJSON_CreateObject();
@@ -1164,8 +1164,7 @@ clm_message_to_json(const struct clm_message *m,
 		cJSON_AddItemToObject(msg, "tool_calls", tool_calls_arr);
 	}
 
-	if (with_reasoning && m->role == CLM_ROLE_ASSISTANT &&
-	    m->reasoning != NULL) {
+	if (m->role == CLM_ROLE_ASSISTANT && m->reasoning != NULL) {
 		cJSON *jr = cJSON_CreateStringReference(m->reasoning);
 
 		if (jr == NULL)
@@ -1405,24 +1404,12 @@ clm_history_to_json(
 	if (messages_arr == NULL)
 		return NULL;
 
-	/* Reasoning goes back only within the current task: the messages
-	 * after the last user message. */
-	const struct clm_message *last_user = NULL;
 	struct clm_message *m;
-	bool in_task;
 
 	TAILQ_FOREACH(m, h, entries)
 	{
-		if (m->role == CLM_ROLE_USER)
-			last_user = m;
-	}
-	in_task = last_user == NULL;
-	TAILQ_FOREACH(m, h, entries)
-	{
-		cJSON *msg_json = clm_message_to_json(m, cz, in_task);
+		cJSON *msg_json = clm_message_to_json(m, cz);
 
-		if (m == last_user)
-			in_task = true;
 		if (msg_json == NULL) {
 			cJSON_Delete(messages_arr);
 			return NULL;

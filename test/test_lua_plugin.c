@@ -1000,6 +1000,9 @@ test_cfg_tuning(void)
 	                              "          send_reasoning = false,\n"
 	                              "        },\n"
 	                              "        plain = {},\n"
+	                              "        tasky = {\n"
+	                              "          send_reasoning = 'task',\n"
+	                              "        },\n"
 	                              "      },\n"
 	                              "    },\n"
 	                              "  },\n"
@@ -1049,6 +1052,11 @@ test_cfg_tuning(void)
 	    "tuning: send_reasoning = false turns reasoning off");
 	CHECK(cfg.context_size == 200000,
 	    "tuning: keys it does not set still come from the provider");
+
+	memset(&cfg, 0, sizeof(cfg));
+	clm_cfg_apply_tuning(lcfg, "p", "tasky", &cfg);
+	CHECK(cfg.send_reasoning == CLM_REASONING_TASK,
+	    "tuning: send_reasoning = 'task' limits reasoning to the task");
 
 	/* A model that is not configured at all is still covered. */
 	memset(&cfg, 0, sizeof(cfg));

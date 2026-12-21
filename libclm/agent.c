@@ -542,7 +542,7 @@ clm_agent_new(const struct clm_cfg *cfg, struct clm_host *host,
 		free(agent);
 		return r;
 	}
-	agent->llm->drop_reasoning = cfg->send_reasoning < 0;
+	agent->llm->send_reasoning = cfg->send_reasoning;
 
 	if (cfg->system_prompt != NULL) {
 		agent->system_prompt_base = strdup(cfg->system_prompt);
@@ -3722,7 +3722,7 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 	agent->llm->provider = cfg->provider;
 	agent->llm->disable_parallel_tool_calls =
 	    cfg->disable_parallel_tool_calls;
-	agent->llm->drop_reasoning = cfg->send_reasoning < 0;
+	agent->llm->send_reasoning = cfg->send_reasoning;
 
 	free(agent->models_url);
 	free(agent->props_url);

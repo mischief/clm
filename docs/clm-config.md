@@ -386,22 +386,32 @@ its images again.
 
 *send\_reasoning*
 
-Whether to send the model's reasoning back to it:
+Which reasoning to send back to the model:
 `true`
-(the default)
+(the default),
+"task",
 or
 `false`.
 With an
 "openai"
 provider, clm keeps the reasoning of each reply in the history and the
-session log, and each request repeats the reasoning of the replies after
-the last user message, under the field name the server used:
+session log.
+With
+`true`,
+each request repeats the reasoning of all replies, under the field name
+the server used:
 *reasoning\_content*
 or
 *reasoning*.
-The model then keeps what it worked out between tool calls, and the
-server's prompt cache stays valid.
-Reasoning of earlier tasks is not sent.
+The model then keeps what it worked out, and the request prefix does not
+change, so the server's prompt cache stays valid.
+The chat template decides which reasoning the model sees.
+With
+"task",
+a request repeats only the reasoning of the replies after the last user
+message.
+This uses less context, but each new user message changes the prompt and
+the server must process it again.
 Set
 `false`
 for a server or chat template that rejects the field.

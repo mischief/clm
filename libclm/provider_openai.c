@@ -185,15 +185,33 @@ openai_build_request(
 	if (carry_tool_images(
 	        cJSON_GetObjectItemCaseSensitive(req, "messages")) < 0)
 		goto fail;
-	if (llm->drop_reasoning) {
-		cJSON *m;
+	if (llm->send_reasoning == CLM_REASONING_NONE ||
+	    llm->send_reasoning == CLM_REASONING_TASK) {
+		cJSON *msgs = cJSON_GetObjectItemCaseSensitive(req, "messages");
+		cJSON *m, *last_user = NULL;
 
-		cJSON_ArrayForEach(
-		    m, cJSON_GetObjectItemCaseSensitive(req, "messages"))
+		/* TASK keeps reasoning after the last user message. */
+		if (llm->send_reasoning == CLM_REASONING_TASK) {
+			cJSON_ArrayForEach(m, msgs)
+			{
+				const char *role = cJSON_GetStringValue(
+				    cJSON_GetObjectItemCaseSensitive(
+				        m, "role"));
+
+				if (role != NULL && strcmp(role, "user") == 0)
+					last_user = m;
+			}
+		}
+		cJSON_ArrayForEach(m, msgs)
 		{
+			if (llm->send_reasoning == CLM_REASONING_TASK &&
+			    last_user == NULL)
+				break;
 			cJSON_DeleteItemFromObjectCaseSensitive(
 			    m, "reasoning_content");
 			cJSON_DeleteItemFromObjectCaseSensitive(m, "reasoning");
+			if (m == last_user)
+				break;
 		}
 	}
 

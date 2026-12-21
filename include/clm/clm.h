@@ -292,6 +292,13 @@ enum clm_agent_state {
 	CLM_STATE_ERROR,
 };
 
+/* Values of clm_cfg send_reasoning. 0 means CLM_REASONING_ALL. */
+enum clm_reasoning_scope {
+	CLM_REASONING_NONE = -1,
+	CLM_REASONING_ALL = 1,
+	CLM_REASONING_TASK = 2,
+};
+
 /*
  * Agent configuration. All string fields are borrowed: the caller retains
  * ownership and must keep them valid for the lifetime of the agent.
@@ -368,8 +375,9 @@ struct clm_cfg {
 	 */
 	int audio;
 
-	/* Chat completions only: send an assistant reply's reasoning back
-	 * while its task runs. -1 no, 0 or 1 yes. */
+	/* Chat completions only: which assistant replies send their reasoning
+	 * back. CLM_REASONING_NONE, CLM_REASONING_ALL (or 0), or
+	 * CLM_REASONING_TASK: only replies after the last user message. */
 	int send_reasoning;
 };
 

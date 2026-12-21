@@ -214,8 +214,8 @@ CLM_API int clm_history_compact_within(struct clm_history *h,
  * "messages" field of a chat/completions request. Caller owns the returned
  * object (cJSON_Delete). Returns NULL on failure.
  *
- * An assistant message after the last user message carries its reasoning,
- * under the field name the server used. Older reasoning is left out.
+ * An assistant message carries its reasoning, under the field name the
+ * server used. The chat completions request builder may remove it.
  *
  * The tree borrows the history's own strings, so it must not outlive the
  * history it came from, and nothing may modify the strings it points at.

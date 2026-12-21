@@ -28,8 +28,8 @@ struct clm_llm {
 	 * output_config.format (Anthropic). Set through
 	 * clm_llm_set_response_schema(). */
 	char *response_schema;
-	/* Chat completions only: leave reasoning out of the request. */
-	bool drop_reasoning;
+	/* Chat completions only: clm_cfg send_reasoning. */
+	int send_reasoning;
 };
 
 int clm_llm_new(struct clm_llm **ret, enum clm_provider provider,

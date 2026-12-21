@@ -603,7 +603,18 @@ instead of
 *reasoning\_content*.
 The agent sets it on each chat completions reply that carries reasoning.
 An OpenAI-compatible request repeats the reasoning of the assistant
-messages after the last user message.
+messages as the
+*send\_reasoning*
+field of
+*struct clm\_cfg*
+selects:
+`CLM_REASONING_ALL`
+(or 0)
+for all of them,
+`CLM_REASONING_TASK`
+for those after the last user message, or
+`CLM_REASONING_NONE`
+for none.
 It returns 0, or
 `EINVAL`
 negated for a message that is not an assistant message, or
