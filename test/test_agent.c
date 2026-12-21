@@ -130,8 +130,11 @@ on_reasoning(const char *text, void *user)
 	struct tstate *st = user;
 	int n = snprintf(st->reasoning + st->reason_len,
 	    sizeof(st->reasoning) - st->reason_len, "%s", text ? text : "");
+	/* snprintf returns the full length; keep what fit. */
 	if (n > 0)
 		st->reason_len += (size_t)n;
+	if (st->reason_len >= sizeof(st->reasoning))
+		st->reason_len = sizeof(st->reasoning) - 1;
 }
 
 static void
