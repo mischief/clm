@@ -246,7 +246,13 @@ after a resume, clm sends these items back before the reply.
 
 The model that made
 *reasoning\_items*.
-Only that model gets them back.
+
+*reasoning\_url*
+
+The endpoint URL that made
+*reasoning\_items*.
+Only the same model at the same URL gets them back: the server encrypts
+or signs them with its own key.
 
 The system prompt is not written as a message.
 It is rebuilt from the configuration when the session resumes, so a

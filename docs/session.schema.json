@@ -139,7 +139,11 @@
           "items": { "type": "object" }
         },
         "reasoning_model": {
-          "description": "The model that made reasoning_items. Only this model gets them back.",
+          "description": "The model that made reasoning_items.",
+          "type": "string"
+        },
+        "reasoning_url": {
+          "description": "The endpoint URL that made reasoning_items. Only the same model at the same URL gets them back.",
           "type": "string"
         }
       },

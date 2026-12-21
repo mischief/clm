@@ -30,6 +30,10 @@ struct clm_llm {
 	char *response_schema;
 	/* Chat completions only: clm_cfg send_reasoning. */
 	int send_reasoning;
+	/* Responses API: the server refused "include", or refused
+	 * previous_response_id. Cleared when the connection changes. */
+	bool no_include;
+	bool no_chain;
 };
 
 int clm_llm_new(struct clm_llm **ret, enum clm_provider provider,

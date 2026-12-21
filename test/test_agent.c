@@ -3533,12 +3533,28 @@ test_responses_reasoning_items(uv_loop_t *loop, int stream)
 	        request_pos(srv, last, "function_call_output"),
 	    "reasoning items: the reply's items go back before the reply");
 
+	/* The same model on another server: its key does not match. */
+	(void)snprintf(url, sizeof(url),
+	    "http://localhost:%d/v1/chat/completions", canned_port(srv));
+	cfg.base_url = url;
+	cfg.api_key = "test";
+	cfg.provider = CLM_PROVIDER_OPENAI_RESPONSES;
+	cfg.model = "test-model";
+	CHECK(clm_agent_set_provider(st.agent, &cfg) == 0, "switch server");
+	canned_reply(srv, stream ? plain_sse : plain);
+	CHECK(clm_agent_submit(st.agent, "other server") == 0, "submit 3");
+	run_until_done(&st);
+	st.turn_done = 0;
+	last = canned_request_count(srv) - 1;
+	CHECK(request_has(srv, last, "use the tool") &&
+	        !request_has(srv, last, "ENC_ONE") &&
+	        !request_has(srv, last, "ENC_TWO"),
+	    "reasoning items: another server gets none");
+
 	/* Another model cannot read them. */
 	(void)snprintf(url, sizeof(url),
 	    "http://127.0.0.1:%d/v1/chat/completions", canned_port(srv));
 	cfg.base_url = url;
-	cfg.api_key = "test";
-	cfg.provider = CLM_PROVIDER_OPENAI_RESPONSES;
 	cfg.model = "other-model";
 	CHECK(clm_agent_set_provider(st.agent, &cfg) == 0, "switch model");
 	canned_reply(srv, stream ? plain_sse : plain);
@@ -3568,6 +3584,73 @@ test_responses_reasoning_items(uv_loop_t *loop, int stream)
 	        !request_has(srv, last, "reasoning_items") &&
 	        !request_has(srv, last, "reasoning_model"),
 	    "reasoning items: chat completions gets none");
+
+	teardown(&st, srv);
+}
+
+/*
+ * A stateless Responses server, as Groq and OpenRouter are: it refuses
+ * "include" and previous_response_id. Each refusal costs one request, and
+ * later requests leave the field out and carry the reasoning items.
+ */
+static void
+test_responses_stateless_server(uv_loop_t *loop)
+{
+	static const char *call =
+	    "{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":["
+	    "{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[],"
+	    "\"content\":[{\"type\":\"reasoning_text\",\"text\":\"RAW_ONE\"}]},"
+	    "{\"type\":\"function_call\",\"call_id\":\"c1\","
+	    "\"name\":\"echo_hello\",\"arguments\":\"{}\"}]}";
+	static const char *plain =
+	    "{\"id\":\"resp_2\",\"status\":\"completed\",\"output\":"
+	    "[{\"type\":\"message\",\"content\":[{\"type\":"
+	    "\"output_text\",\"text\":\"ok\"}]}]}";
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+
+	st.loop = loop;
+	st.provider = CLM_PROVIDER_OPENAI_RESPONSES;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply_status(srv, 400,
+	    "{\"error\":{\"message\":\"Field 'include' is not supported\","
+	    "\"type\":\"invalid_request_error\"}}");
+	canned_reply(srv, call);
+	canned_reply_status(srv, 400,
+	    "{\"error\":{\"code\":\"invalid_prompt\",\"message\":"
+	    "\"previous_response_id is not supported on this proxy.\"}}");
+	canned_reply(srv, plain);
+	canned_reply(srv, plain);
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	st.turn_done = 0;
+	CHECK(st.turn_status == 0, "stateless: the tool turn succeeds");
+	CHECK(request_has(srv, 0, "\"include\"") &&
+	        !request_has(srv, 1, "\"include\""),
+	    "stateless: a refused include is sent once");
+	CHECK(request_has(srv, 2, "previous_response_id") &&
+	        !request_has(srv, 3, "previous_response_id") &&
+	        request_has(srv, 3, "RAW_ONE"),
+	    "stateless: a refused chain is resent in full with the items");
+
+	CHECK(clm_agent_submit(st.agent, "again") == 0, "submit again");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0 && canned_request_count(srv) == 5,
+	    "stateless: the next turn takes one request");
+	CHECK(!request_has(srv, 4, "previous_response_id") &&
+	        !request_has(srv, 4, "\"include\"") &&
+	        request_has(srv, 4, "RAW_ONE"),
+	    "stateless: it carries the items, with no chain or include");
 
 	teardown(&st, srv);
 }
@@ -5993,6 +6076,7 @@ test_agent_suite(void *arg)
 	test_responses_chain(&loop);
 	test_responses_reasoning_items(&loop, 0);
 	test_responses_reasoning_items(&loop, 1);
+	test_responses_stateless_server(&loop);
 	test_responses_cache_system(&loop);
 	test_responses_chain_dropped_by_supersede(&loop);
 	test_responses_failure_is_not_a_filter(&loop);

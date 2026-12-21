@@ -63,6 +63,7 @@ clm_message_free(struct clm_message *m)
 		free(m->reasoning);
 		free(m->reasoning_items);
 		free(m->reasoning_model);
+		free(m->reasoning_url);
 		drop_attachments(m);
 		struct clm_tool_call *tc, *tc_next;
 		for (tc = TAILQ_FIRST(&m->tool_calls); tc != NULL;
@@ -404,41 +405,42 @@ clm_message_set_reasoning(
 }
 
 int
-clm_message_set_reasoning_items(
-    struct clm_message *m, const char *items, const char *model)
+clm_message_set_reasoning_items(struct clm_message *m, const char *items,
+    const char *model, const char *url)
 {
-	char *icopy, *mcopy;
+	char *icopy = NULL, *mcopy = NULL, *ucopy = NULL;
 
 	ASSERT_RETURN(m != NULL, -EINVAL);
 	ASSERT_RETURN(m->role == CLM_ROLE_ASSISTANT, -EINVAL);
-	if (items == NULL || model == NULL) {
-		free(m->reasoning_items);
-		free(m->reasoning_model);
-		m->reasoning_items = m->reasoning_model = NULL;
-		return 0;
-	}
-	icopy = strdup(items);
-	mcopy = strdup(model);
-	if (icopy == NULL || mcopy == NULL) {
-		free(icopy);
-		free(mcopy);
-		return -ENOMEM;
+	if (items != NULL && model != NULL && url != NULL) {
+		icopy = strdup(items);
+		mcopy = strdup(model);
+		ucopy = strdup(url);
+		if (icopy == NULL || mcopy == NULL || ucopy == NULL) {
+			free(icopy);
+			free(mcopy);
+			free(ucopy);
+			return -ENOMEM;
+		}
 	}
 	free(m->reasoning_items);
 	free(m->reasoning_model);
+	free(m->reasoning_url);
 	m->reasoning_items = icopy;
 	m->reasoning_model = mcopy;
+	m->reasoning_url = ucopy;
 	return 0;
 }
 
-/* Add the parsed reasoning items and their model to obj. A string that
- * does not parse as an array is left out. */
+/* Add the parsed reasoning items, their model and URL to obj. A string
+ * that does not parse as an array is left out. */
 static int
 add_reasoning_items(cJSON *obj, const struct clm_message *m)
 {
 	cJSON *items;
 
-	if (m->reasoning_items == NULL || m->reasoning_model == NULL)
+	if (m->reasoning_items == NULL || m->reasoning_model == NULL ||
+	    m->reasoning_url == NULL)
 		return 0;
 	items = cJSON_Parse(m->reasoning_items);
 	if (!cJSON_IsArray(items)) {
@@ -450,7 +452,9 @@ add_reasoning_items(cJSON *obj, const struct clm_message *m)
 		return -ENOMEM;
 	}
 	if (cJSON_AddStringToObject(
-	        obj, "reasoning_model", m->reasoning_model) == NULL)
+	        obj, "reasoning_model", m->reasoning_model) == NULL ||
+	    cJSON_AddStringToObject(obj, "reasoning_url", m->reasoning_url) ==
+	        NULL)
 		return -ENOMEM;
 	return 0;
 }
@@ -1428,13 +1432,15 @@ clm_message_from_json(
 		    cJSON_GetObjectItemCaseSensitive(obj, "reasoning_items");
 		const char *rmodel = cJSON_GetStringValue(
 		    cJSON_GetObjectItemCaseSensitive(obj, "reasoning_model"));
+		const char *rurl = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(obj, "reasoning_url"));
 
-		if (cJSON_IsArray(jitems) && rmodel != NULL) {
+		if (cJSON_IsArray(jitems) && rmodel != NULL && rurl != NULL) {
 			autofree char *items = cJSON_PrintUnformatted(jitems);
 
 			if (items == NULL ||
-			    clm_message_set_reasoning_items(m, items, rmodel) <
-			        0)
+			    clm_message_set_reasoning_items(
+			        m, items, rmodel, rurl) < 0)
 				goto fail_nomem;
 		}
 	}

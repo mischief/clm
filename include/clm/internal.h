@@ -284,10 +284,10 @@ void clm_agent_tools_done(struct clm_agent *agent, int status);
 void clm_agent_chain_reset(struct clm_agent *agent);
 
 /* Set the Responses reasoning items (a JSON array string) of an assistant
- * message and the model that made them; NULL clears both. Returns 0,
+ * message and the model and URL that made them; NULL clears them. Returns 0,
  * -EINVAL or -ENOMEM. */
-int clm_message_set_reasoning_items(
-    struct clm_message *m, const char *items, const char *model);
+int clm_message_set_reasoning_items(struct clm_message *m, const char *items,
+    const char *model, const char *url);
 
 /*
  * Reduce captured terminal output to plain text in place: overstrike is

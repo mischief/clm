@@ -388,7 +388,12 @@ provider asks for the encrypted reasoning items, and clm keeps them with
 each reply.
 A request that continues the server's stored chain does not send them.
 When the chain breaks, for example after a model switch, compaction, or
-a resume, clm sends them back to the model that made them.
+a resume, clm sends them back to the model and URL that made them.
+Some servers keep no chain and take no
+.Va include
+field, for example Groq and OpenRouter.
+After the first refusal of each, clm stops sending that field on the
+connection and sends the whole conversation with each request.
 .It Va effort
 Reasoning effort for this model, overriding the provider-wide
 .Va effort .

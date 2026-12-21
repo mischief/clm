@@ -93,10 +93,11 @@ struct clm_message {
 	char *reasoning;
 	bool reasoning_key;
 	/* Assistant only, Responses API: the reply's reasoning items as an
-	 * opaque JSON array, and the model that made them. Both NULL when
-	 * there are none. */
+	 * opaque JSON array, and the model and endpoint URL that made them.
+	 * All NULL when there are none. */
 	char *reasoning_items;
 	char *reasoning_model;
+	char *reasoning_url;
 	TAILQ_ENTRY(clm_message) entries;
 };
 

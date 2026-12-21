@@ -218,17 +218,21 @@ cached_system_item(const cJSON *jcontent)
 
 /*
  * Put an assistant message's stored reasoning items into out, before its
- * own items. Only items from this model go back: another model cannot read
- * them. Returns -1 on allocation failure.
+ * own items. Only items from this model at this URL go back: the server
+ * encrypts or signs them with its own key, and rejects items from another
+ * model. Returns -1 on allocation failure.
  */
 static int
-replay_reasoning(cJSON *out, const cJSON *m, const char *model)
+replay_reasoning(cJSON *out, const cJSON *m, const char *model, const char *url)
 {
 	const char *rmodel = cJSON_GetStringValue(
 	    cJSON_GetObjectItemCaseSensitive(m, "reasoning_model"));
+	const char *rurl = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(m, "reasoning_url"));
 	const cJSON *item;
 
-	if (rmodel == NULL || model == NULL || strcmp(rmodel, model) != 0)
+	if (rmodel == NULL || model == NULL || strcmp(rmodel, model) != 0 ||
+	    rurl == NULL || url == NULL || strcmp(rurl, url) != 0)
 		return 0;
 	cJSON_ArrayForEach(
 	    item, cJSON_GetObjectItemCaseSensitive(m, "reasoning_items"))
@@ -247,7 +251,8 @@ replay_reasoning(cJSON *out, const cJSON *m, const char *model)
 }
 
 static cJSON *
-convert_messages(cJSON *messages, bool cache_system, const char *model)
+convert_messages(
+    cJSON *messages, bool cache_system, const char *model, const char *url)
 {
 	json_cleanup cJSON *in = messages;
 	cJSON *out;
@@ -307,7 +312,7 @@ convert_messages(cJSON *messages, bool cache_system, const char *model)
 			    : NULL;
 
 			if (strcmp(role, "assistant") == 0 &&
-			    replay_reasoning(out, m, model) < 0) {
+			    replay_reasoning(out, m, model, url) < 0) {
 				cJSON_Delete(out);
 				return NULL;
 			}
@@ -409,7 +414,8 @@ responses_build_request(
 	json_cleanup cJSON *req = NULL;
 	cJSON *input, *rtools;
 
-	input = convert_messages(messages, llm->cache_system, llm->model);
+	input = convert_messages(
+	    messages, llm->cache_system, llm->model, llm->base_url);
 	if (input == NULL) {
 		cJSON_Delete(tools);
 		return NULL;
@@ -437,7 +443,7 @@ responses_build_request(
 
 	/* Reasoning items come back with their encrypted content, so they
 	 * can be replayed when the chain below is not available. */
-	{
+	if (!llm->no_include) {
 		cJSON *inc = cJSON_CreateArray();
 
 		if (inc == NULL ||

@@ -195,7 +195,11 @@ after a resume, clm sends these items back before the reply.
 .It Va reasoning_model
 The model that made
 .Va reasoning_items .
-Only that model gets them back.
+.It Va reasoning_url
+The endpoint URL that made
+.Va reasoning_items .
+Only the same model at the same URL gets them back: the server encrypts
+or signs them with its own key.
 .El
 .Pp
 The system prompt is not written as a message.

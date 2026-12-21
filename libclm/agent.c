@@ -1167,7 +1167,8 @@ chain_note_response(struct clm_agent *agent, cJSON *parsed, size_t msgs)
 {
 	cJSON *rid;
 
-	if (agent == NULL || parsed == NULL)
+	if (agent == NULL || parsed == NULL ||
+	    (agent->llm != NULL && agent->llm->no_chain))
 		return;
 	rid = cJSON_GetObjectItemCaseSensitive(parsed, "provider_response_id");
 	if (!cJSON_IsString(rid) || rid->valuestring[0] == '\0')
@@ -2369,8 +2370,8 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		        clm_message_set_reasoning(m, turn->reasoning,
 		            turn->reasoning_len, turn->reasoning_key) < 0) ||
 		    (items != NULL &&
-		        clm_message_set_reasoning_items(
-		            m, items, agent->llm->model) < 0)) {
+		        clm_message_set_reasoning_items(m, items,
+		            agent->llm->model, agent->llm->base_url) < 0)) {
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
@@ -2526,7 +2527,25 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 		    resp->body != NULL &&
 		    (strstr(resp->body, "previous_response") != NULL ||
 		        strstr(resp->body, "No tool output found") != NULL)) {
+			/* A stateless server: stop chaining on it. */
+			if (strstr(resp->body, "previous_response_id") !=
+			        NULL &&
+			    strstr(resp->body, "not supported") != NULL)
+				agent->llm->no_chain = true;
 			clm_agent_chain_reset(agent);
+			clm_http_response_free(resp);
+			clm_async_turn_free(turn);
+			clm_agent_start_turn(agent);
+			return;
+		}
+
+		/* A server that does not take "include": send without it. */
+		if (agent->llm->provider == CLM_PROVIDER_OPENAI_RESPONSES &&
+		    !agent->llm->no_include && resp != NULL &&
+		    resp->body != NULL &&
+		    strstr(resp->body, "include") != NULL &&
+		    strstr(resp->body, "not supported") != NULL) {
+			agent->llm->no_include = true;
 			clm_http_response_free(resp);
 			clm_async_turn_free(turn);
 			clm_agent_start_turn(agent);
@@ -3761,6 +3780,9 @@ clm_agent_set_provider(struct clm_agent *agent, const struct clm_cfg *cfg)
 	agent->llm->disable_parallel_tool_calls =
 	    cfg->disable_parallel_tool_calls;
 	agent->llm->send_reasoning = cfg->send_reasoning;
+	/* A new connection may support what the old one did not. */
+	agent->llm->no_include = false;
+	agent->llm->no_chain = false;
 
 	free(agent->models_url);
 	free(agent->props_url);

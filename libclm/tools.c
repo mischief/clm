@@ -1579,8 +1579,8 @@ clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
 	free(agent->batch_reasoning);
 	agent->batch_reasoning = NULL;
 	if (agent->batch_reasoning_items != NULL &&
-	    clm_message_set_reasoning_items(
-	        amsg, agent->batch_reasoning_items, agent->llm->model) < 0)
+	    clm_message_set_reasoning_items(amsg, agent->batch_reasoning_items,
+	        agent->llm->model, agent->llm->base_url) < 0)
 		batch->status = -ENOMEM;
 	free(agent->batch_reasoning_items);
 	agent->batch_reasoning_items = NULL;

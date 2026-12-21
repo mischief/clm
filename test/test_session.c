@@ -77,6 +77,7 @@ test_message_roundtrip(void)
 	TAILQ_LAST(&in, clm_history)->reasoning_items =
 	    strdup("[{\"type\":\"reasoning\",\"encrypted_content\":\"ENC\"}]");
 	TAILQ_LAST(&in, clm_history)->reasoning_model = strdup("m1");
+	TAILQ_LAST(&in, clm_history)->reasoning_url = strdup("http://u1");
 
 	TAILQ_FOREACH(m, &in, entries)
 	{
@@ -134,8 +135,10 @@ test_message_roundtrip(void)
 	        strstr(r->reasoning_items, "\"encrypted_content\":\"ENC\"") !=
 	            NULL &&
 	        r->reasoning_model != NULL &&
-	        strcmp(r->reasoning_model, "m1") == 0,
-	    "Responses reasoning items and their model survive");
+	        strcmp(r->reasoning_model, "m1") == 0 &&
+	        r->reasoning_url != NULL &&
+	        strcmp(r->reasoning_url, "http://u1") == 0,
+	    "Responses reasoning items, their model and URL survive");
 
 	clm_history_free(&in);
 	clm_history_free(&out);
