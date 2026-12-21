@@ -28,7 +28,7 @@ for h in "$@"; do
 	' "$h"
 done | grep '^clm_' | sort -u > "$TMPD/declared.txt"
 
-grep -h '\.\(Fn\|Fo\) ' "$MANDIR"/*.3 2>/dev/null \
+grep -Eh '\.(Fn|Fo) ' "$MANDIR"/*.3 2>/dev/null \
 	| awk '{print $2}' | sort -u > "$TMPD/documented.txt"
 
 TOTAL=$(wc -l < "$TMPD/declared.txt")

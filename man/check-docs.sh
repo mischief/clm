@@ -23,7 +23,7 @@ nm -D --defined-only "$LIBSO" | awk '/( T | D | B )/{print $3}' \
 	| grep '^clm_' | sed 's/@@.*//' | grep -Ev "$INTERNAL" \
 	| sort -u > "$TMPD/exported.txt"
 
-grep -h '\.\(Fn\|Fo\) ' "$MANDIR"/*.3 2>/dev/null \
+grep -Eh '\.(Fn|Fo) ' "$MANDIR"/*.3 2>/dev/null \
 	| awk '{print $2}' | sort -u > "$TMPD/documented.txt"
 
 TOTAL=$(wc -l < "$TMPD/exported.txt")
