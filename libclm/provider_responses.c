@@ -216,8 +216,38 @@ cached_system_item(const cJSON *jcontent)
 	return item;
 }
 
+/*
+ * Put an assistant message's stored reasoning items into out, before its
+ * own items. Only items from this model go back: another model cannot read
+ * them. Returns -1 on allocation failure.
+ */
+static int
+replay_reasoning(cJSON *out, const cJSON *m, const char *model)
+{
+	const char *rmodel = cJSON_GetStringValue(
+	    cJSON_GetObjectItemCaseSensitive(m, "reasoning_model"));
+	const cJSON *item;
+
+	if (rmodel == NULL || model == NULL || strcmp(rmodel, model) != 0)
+		return 0;
+	cJSON_ArrayForEach(
+	    item, cJSON_GetObjectItemCaseSensitive(m, "reasoning_items"))
+	{
+		cJSON *dup;
+
+		if (!cJSON_IsObject(item))
+			continue;
+		dup = cJSON_Duplicate(item, true);
+		if (dup == NULL || !cJSON_AddItemToArray(out, dup)) {
+			cJSON_Delete(dup);
+			return -1;
+		}
+	}
+	return 0;
+}
+
 static cJSON *
-convert_messages(cJSON *messages, bool cache_system)
+convert_messages(cJSON *messages, bool cache_system, const char *model)
 {
 	json_cleanup cJSON *in = messages;
 	cJSON *out;
@@ -276,6 +306,11 @@ convert_messages(cJSON *messages, bool cache_system)
 			    ? cJSON_GetObjectItemCaseSensitive(m, "tool_calls")
 			    : NULL;
 
+			if (strcmp(role, "assistant") == 0 &&
+			    replay_reasoning(out, m, model) < 0) {
+				cJSON_Delete(out);
+				return NULL;
+			}
 			if (strcmp(role, "assistant") == 0 &&
 			    cJSON_IsArray(tool_calls) &&
 			    cJSON_GetArraySize(tool_calls) > 0) {
@@ -374,7 +409,7 @@ responses_build_request(
 	json_cleanup cJSON *req = NULL;
 	cJSON *input, *rtools;
 
-	input = convert_messages(messages, llm->cache_system);
+	input = convert_messages(messages, llm->cache_system, llm->model);
 	if (input == NULL) {
 		cJSON_Delete(tools);
 		return NULL;
@@ -399,6 +434,21 @@ responses_build_request(
 	 */
 	cJSON_AddItemToObject(req, "max_output_tokens",
 	    cJSON_CreateNumber(CLM_RESPONSES_MAX_OUTPUT_TOKENS));
+
+	/* Reasoning items come back with their encrypted content, so they
+	 * can be replayed when the chain below is not available. */
+	{
+		cJSON *inc = cJSON_CreateArray();
+
+		if (inc == NULL ||
+		    !cJSON_AddItemToArray(inc,
+		        cJSON_CreateString("reasoning.encrypted_content")) ||
+		    !cJSON_AddItemToObject(req, "include", inc)) {
+			cJSON_Delete(inc);
+			cJSON_Delete(tools);
+			return NULL;
+		}
+	}
 
 	/* Continue the chain the server already holds instead of resending
 	 * it. The agent only sets this when every message before the ones in
@@ -540,12 +590,30 @@ str_append(char **buf, const char *s)
 	return 0;
 }
 
+/* Append a copy of a reasoning output item to *arr, created on first use.
+ * The agent keeps these to replay them when the chain breaks. */
+static int
+keep_reasoning_item(cJSON **arr, const cJSON *item)
+{
+	cJSON *dup;
+
+	if (*arr == NULL && (*arr = cJSON_CreateArray()) == NULL)
+		return -1;
+	dup = cJSON_Duplicate(item, true);
+	if (dup == NULL || !cJSON_AddItemToArray(*arr, dup)) {
+		cJSON_Delete(dup);
+		return -1;
+	}
+	return 0;
+}
+
 static cJSON *
 responses_normalize_response(cJSON *raw)
 {
 	json_cleanup cJSON *in = raw;
 	cJSON *output, *jstatus, *jusage;
 	autofree char *text_buf = NULL, *reasoning_buf = NULL;
+	json_cleanup cJSON *ritems = NULL;
 	cJSON *tool_calls = NULL;
 	cJSON *out, *choices, *choice0, *message, *usage;
 	int i, n;
@@ -596,6 +664,8 @@ responses_normalize_response(cJSON *raw)
 			static const char *const keys[] = {
 			    "summary", "content"};
 
+			if (keep_reasoning_item(&ritems, item) < 0)
+				return NULL;
 			for (size_t k = 0; k < 2; k++) {
 				cJSON *part;
 
@@ -680,6 +750,10 @@ responses_normalize_response(cJSON *raw)
 	if (reasoning_buf != NULL)
 		cJSON_AddItemToObject(message, "reasoning_content",
 		    cJSON_CreateString(reasoning_buf));
+	if (ritems != NULL) {
+		cJSON_AddItemToObject(out, "provider_reasoning_items", ritems);
+		ritems = NULL;
+	}
 	if (tool_calls != NULL)
 		cJSON_AddItemToObject(message, "tool_calls", tool_calls);
 
@@ -870,6 +944,29 @@ responses_normalize_stream_event(cJSON *raw, void **state)
 		return NULL;
 	}
 
+	/* A finished reasoning item, whole: the agent keeps it opaque. */
+	if (strcmp(type, "response.output_item.done") == 0) {
+		cJSON *item = cJSON_GetObjectItemCaseSensitive(raw, "item");
+		const char *itype = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(item, "type"));
+		cJSON *out, *arr = NULL;
+
+		if (!cJSON_IsObject(item) || itype == NULL ||
+		    strcmp(itype, "reasoning") != 0)
+			return NULL;
+		if (keep_reasoning_item(&arr, item) < 0)
+			return NULL;
+		out = cJSON_CreateObject();
+		if (out == NULL ||
+		    !cJSON_AddItemToObject(
+		        out, "provider_reasoning_items", arr)) {
+			cJSON_Delete(out);
+			cJSON_Delete(arr);
+			return NULL;
+		}
+		return out;
+	}
+
 	if (strcmp(type, "response.function_call_arguments.delta") == 0) {
 		cJSON *jindex =
 		    cJSON_GetObjectItemCaseSensitive(raw, "output_index");
@@ -959,7 +1056,7 @@ responses_normalize_stream_event(cJSON *raw, void **state)
 		return out;
 	}
 
-	/* response.created, response.in_progress, response.output_item.done,
+	/* response.created, response.in_progress, other output_item.done,
 	 * response.content_part.added/done, error, etc: nothing to merge. */
 	return NULL;
 }

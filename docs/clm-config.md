@@ -416,7 +416,14 @@ Set
 `false`
 for a server or chat template that rejects the field.
 The Anthropic and Responses APIs return only a summary of the
-reasoning, which clm shows but does not keep.
+reasoning, which clm shows but does not keep as text.
+An
+"openai-responses"
+provider asks for the encrypted reasoning items, and clm keeps them with
+each reply.
+A request that continues the server's stored chain does not send them.
+When the chain breaks, for example after a model switch, compaction, or
+a resume, clm sends them back to the model that made them.
 
 *effort*
 

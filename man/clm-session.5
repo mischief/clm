@@ -185,6 +185,17 @@ Present when the server named the reasoning field
 .Va reasoning
 instead of
 .Va reasoning_content .
+.It Va reasoning_items
+The reasoning items of this reply from an
+.Qq openai-responses
+provider, as the server sent them: an array of objects, usually with
+encrypted content.
+When a request cannot continue the server's stored chain, for example
+after a resume, clm sends these items back before the reply.
+.It Va reasoning_model
+The model that made
+.Va reasoning_items .
+Only that model gets them back.
 .El
 .Pp
 The system prompt is not written as a message.

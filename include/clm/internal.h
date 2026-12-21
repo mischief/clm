@@ -122,6 +122,7 @@ struct clm_agent {
 	char *batch_reasoning;
 	size_t batch_reasoning_len;
 	bool batch_reasoning_key;
+	char *batch_reasoning_items; /* Responses items, a JSON array */
 
 	/* Token-bucket rate limiter for tool dispatch (NULL = unlimited). */
 	struct clm_ratelimit *tool_rl;
@@ -281,6 +282,12 @@ void clm_agent_tools_done(struct clm_agent *agent, int status);
 /* Forget the Responses API chain: the history is no longer an append-only
  * extension of what the server holds. */
 void clm_agent_chain_reset(struct clm_agent *agent);
+
+/* Set the Responses reasoning items (a JSON array string) of an assistant
+ * message and the model that made them; NULL clears both. Returns 0,
+ * -EINVAL or -ENOMEM. */
+int clm_message_set_reasoning_items(
+    struct clm_message *m, const char *items, const char *model);
 
 /*
  * Reduce captured terminal output to plain text in place: overstrike is

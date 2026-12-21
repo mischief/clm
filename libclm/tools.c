@@ -1578,6 +1578,12 @@ clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
 		batch->status = -ENOMEM;
 	free(agent->batch_reasoning);
 	agent->batch_reasoning = NULL;
+	if (agent->batch_reasoning_items != NULL &&
+	    clm_message_set_reasoning_items(
+	        amsg, agent->batch_reasoning_items, agent->llm->model) < 0)
+		batch->status = -ENOMEM;
+	free(agent->batch_reasoning_items);
+	agent->batch_reasoning_items = NULL;
 
 	/* After the loop so the emitted message carries all its tool_calls. */
 	clm_agent_emit_message(agent, amsg);

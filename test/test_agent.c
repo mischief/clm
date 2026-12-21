@@ -3387,6 +3387,188 @@ test_responses_chain(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/* Offset of needle in request i, or -1. */
+static long
+request_pos(struct canned_server *srv, size_t i, const char *needle)
+{
+	const char *req = canned_request(srv, i, NULL);
+	const char *p = req != NULL ? strstr(req, needle) : NULL;
+
+	return p != NULL ? (long)(p - req) : -1;
+}
+
+/* The assistant message with or without tool calls holds needle in its
+ * reasoning items, made by model. */
+static bool
+history_items_have(const struct clm_agent *agent, bool calls,
+    const char *needle, const char *model)
+{
+	const struct clm_message *m;
+
+	TAILQ_FOREACH(m, clm_agent_get_history(agent), entries)
+	{
+		if (m->role != CLM_ROLE_ASSISTANT ||
+		    TAILQ_EMPTY(&m->tool_calls) == calls)
+			continue;
+		if (m->reasoning_items != NULL &&
+		    strstr(m->reasoning_items, needle) != NULL &&
+		    m->reasoning_model != NULL &&
+		    strcmp(m->reasoning_model, model) == 0)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Responses API reasoning items stay on their assistant messages. They are
+ * left out while the server chain holds, go back before their own items
+ * when the chain breaks, and are left out for another model.
+ */
+static void
+test_responses_reasoning_items(uv_loop_t *loop, int stream)
+{
+	static const char *call =
+	    "{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":["
+	    "{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[],"
+	    "\"encrypted_content\":\"ENC_ONE\"},"
+	    "{\"type\":\"function_call\",\"call_id\":\"c1\","
+	    "\"name\":\"echo_hello\",\"arguments\":\"{}\"}]}";
+	static const char *call_sse =
+	    "data: {\"type\":\"response.output_item.done\","
+	    "\"output_index\":0,\"item\":{\"type\":\"reasoning\","
+	    "\"id\":\"rs_1\",\"summary\":[],"
+	    "\"encrypted_content\":\"ENC_ONE\"}}\n\n"
+	    "data: {\"type\":\"response.output_item.added\","
+	    "\"output_index\":1,\"item\":{\"type\":\"function_call\","
+	    "\"call_id\":\"c1\",\"name\":\"echo_hello\"}}\n\n"
+	    "data: {\"type\":\"response.function_call_arguments.delta\","
+	    "\"output_index\":1,\"delta\":\"{}\"}\n\n"
+	    "data: {\"type\":\"response.completed\",\"response\":"
+	    "{\"id\":\"resp_1\",\"status\":\"completed\"}}\n\n"
+	    "data: [DONE]\n\n";
+	static const char *text =
+	    "{\"id\":\"resp_2\",\"status\":\"completed\",\"output\":["
+	    "{\"type\":\"reasoning\",\"id\":\"rs_2\",\"summary\":[],"
+	    "\"encrypted_content\":\"ENC_TWO\"},"
+	    "{\"type\":\"message\",\"content\":[{\"type\":"
+	    "\"output_text\",\"text\":\"done\"}]}]}";
+	static const char *text_sse =
+	    "data: {\"type\":\"response.output_item.done\","
+	    "\"output_index\":0,\"item\":{\"type\":\"reasoning\","
+	    "\"id\":\"rs_2\",\"summary\":[],"
+	    "\"encrypted_content\":\"ENC_TWO\"}}\n\n"
+	    "data: {\"type\":\"response.output_text.delta\","
+	    "\"delta\":\"done\"}\n\n"
+	    "data: {\"type\":\"response.completed\",\"response\":"
+	    "{\"id\":\"resp_2\",\"status\":\"completed\"}}\n\n"
+	    "data: [DONE]\n\n";
+	static const char *plain =
+	    "{\"id\":\"resp_3\",\"status\":\"completed\",\"output\":"
+	    "[{\"type\":\"message\",\"content\":[{\"type\":"
+	    "\"output_text\",\"text\":\"ok\"}]}]}";
+	static const char *plain_sse =
+	    "data: {\"type\":\"response.output_text.delta\","
+	    "\"delta\":\"ok\"}\n\n"
+	    "data: {\"type\":\"response.completed\",\"response\":"
+	    "{\"id\":\"resp_3\",\"status\":\"completed\"}}\n\n"
+	    "data: [DONE]\n\n";
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+	struct clm_cfg cfg = {0};
+	char url[128];
+	size_t last;
+	long fc;
+
+	st.loop = loop;
+	st.stream = stream;
+	st.provider = CLM_PROVIDER_OPENAI_RESPONSES;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply(srv, stream ? call_sse : call);
+	canned_reply(srv, stream ? text_sse : text);
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	st.turn_done = 0;
+	CHECK(st.turn_status == 0, "reasoning items: the tool turn succeeds");
+	CHECK(request_has(
+	          srv, 0, "\"include\":[\"reasoning.encrypted_content\"]"),
+	    "reasoning items: the request asks for encrypted reasoning");
+	CHECK(request_has(srv, 1, "\"previous_response_id\":\"resp_1\"") &&
+	        !request_has(srv, 1, "ENC_ONE"),
+	    "reasoning items: a held chain does not resend them");
+	CHECK(history_items_have(st.agent, true, "ENC_ONE", "test-model"),
+	    "reasoning items: the tool call message keeps its items");
+	CHECK(history_items_have(st.agent, false, "ENC_TWO", "test-model"),
+	    "reasoning items: the text reply keeps its items");
+
+	/* The server drops the chain: the full resend replays the items. */
+	canned_reply_status(srv, 400,
+	    "{\"error\":{\"message\":\"No tool output found for function "
+	    "call call_x.\",\"type\":\"invalid_request_error\"}}");
+	canned_reply(srv, stream ? plain_sse : plain);
+	CHECK(clm_agent_submit(st.agent, "next") == 0, "submit next");
+	run_until_done(&st);
+	st.turn_done = 0;
+	last = canned_request_count(srv) - 1;
+	fc = request_pos(srv, last, "\"type\":\"function_call\"");
+	CHECK(st.turn_status == 0 &&
+	        !request_has(srv, last, "previous_response_id"),
+	    "reasoning items: the turn is resent in full");
+	CHECK(request_pos(srv, last, "ENC_ONE") >= 0 &&
+	        request_pos(srv, last, "ENC_ONE") < fc,
+	    "reasoning items: the call's items go back before the call");
+	CHECK(request_pos(srv, last, "ENC_TWO") >
+	        request_pos(srv, last, "function_call_output"),
+	    "reasoning items: the reply's items go back before the reply");
+
+	/* Another model cannot read them. */
+	(void)snprintf(url, sizeof(url),
+	    "http://127.0.0.1:%d/v1/chat/completions", canned_port(srv));
+	cfg.base_url = url;
+	cfg.api_key = "test";
+	cfg.provider = CLM_PROVIDER_OPENAI_RESPONSES;
+	cfg.model = "other-model";
+	CHECK(clm_agent_set_provider(st.agent, &cfg) == 0, "switch model");
+	canned_reply(srv, stream ? plain_sse : plain);
+	CHECK(clm_agent_submit(st.agent, "after switch") == 0, "submit 3");
+	run_until_done(&st);
+	last = canned_request_count(srv) - 1;
+	CHECK(request_has(srv, last, "use the tool") &&
+	        !request_has(srv, last, "ENC_ONE") &&
+	        !request_has(srv, last, "ENC_TWO"),
+	    "reasoning items: another model gets none");
+
+	/* Chat completions does not know the field. */
+	st.turn_done = 0;
+	cfg.provider = CLM_PROVIDER_OPENAI;
+	cfg.model = "test-model";
+	CHECK(clm_agent_set_provider(st.agent, &cfg) == 0, "switch to chat");
+	if (stream)
+		canned_stream_text(srv, "o", "k");
+	else
+		canned_reply(srv,
+		    "{\"choices\":[{\"message\":{\"role\":\"assistant\","
+		    "\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}");
+	CHECK(clm_agent_submit(st.agent, "on chat") == 0, "submit 4");
+	run_until_done(&st);
+	last = canned_request_count(srv) - 1;
+	CHECK(st.turn_status == 0 && request_has(srv, last, "on chat") &&
+	        !request_has(srv, last, "reasoning_items") &&
+	        !request_has(srv, last, "reasoning_model"),
+	    "reasoning items: chat completions gets none");
+
+	teardown(&st, srv);
+}
+
 /* One Responses API tool call, the shape provider_responses.c expects. */
 static void
 canned_responses_tool_call(struct canned_server *srv, const char *name)
@@ -5806,6 +5988,8 @@ test_agent_suite(void *arg)
 	test_rate_limit_backoff_grows();
 	test_autocompact_absolute_cap(&loop);
 	test_responses_chain(&loop);
+	test_responses_reasoning_items(&loop, 0);
+	test_responses_reasoning_items(&loop, 1);
 	test_responses_cache_system(&loop);
 	test_responses_chain_dropped_by_supersede(&loop);
 	test_responses_failure_is_not_a_filter(&loop);

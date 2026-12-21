@@ -74,6 +74,9 @@ test_message_roundtrip(void)
 	CHECK(clm_message_set_reasoning(
 	          TAILQ_LAST(&in, clm_history), "step two", 8, true) == 0,
 	    "set reasoning on the last reply");
+	TAILQ_LAST(&in, clm_history)->reasoning_items =
+	    strdup("[{\"type\":\"reasoning\",\"encrypted_content\":\"ENC\"}]");
+	TAILQ_LAST(&in, clm_history)->reasoning_model = strdup("m1");
 
 	TAILQ_FOREACH(m, &in, entries)
 	{
@@ -127,6 +130,12 @@ test_message_roundtrip(void)
 	CHECK(r->reasoning != NULL && strcmp(r->reasoning, "step two") == 0 &&
 	        r->reasoning_key,
 	    "reasoning and its field name survive");
+	CHECK(r->reasoning_items != NULL &&
+	        strstr(r->reasoning_items, "\"encrypted_content\":\"ENC\"") !=
+	            NULL &&
+	        r->reasoning_model != NULL &&
+	        strcmp(r->reasoning_model, "m1") == 0,
+	    "Responses reasoning items and their model survive");
 
 	clm_history_free(&in);
 	clm_history_free(&out);

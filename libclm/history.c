@@ -61,6 +61,8 @@ clm_message_free(struct clm_message *m)
 		free(m->tool_call_id);
 		free(m->tool_name);
 		free(m->reasoning);
+		free(m->reasoning_items);
+		free(m->reasoning_model);
 		drop_attachments(m);
 		struct clm_tool_call *tc, *tc_next;
 		for (tc = TAILQ_FIRST(&m->tool_calls); tc != NULL;
@@ -398,6 +400,58 @@ clm_message_set_reasoning(
 	free(m->reasoning);
 	m->reasoning = copy;
 	m->reasoning_key = key_reasoning;
+	return 0;
+}
+
+int
+clm_message_set_reasoning_items(
+    struct clm_message *m, const char *items, const char *model)
+{
+	char *icopy, *mcopy;
+
+	ASSERT_RETURN(m != NULL, -EINVAL);
+	ASSERT_RETURN(m->role == CLM_ROLE_ASSISTANT, -EINVAL);
+	if (items == NULL || model == NULL) {
+		free(m->reasoning_items);
+		free(m->reasoning_model);
+		m->reasoning_items = m->reasoning_model = NULL;
+		return 0;
+	}
+	icopy = strdup(items);
+	mcopy = strdup(model);
+	if (icopy == NULL || mcopy == NULL) {
+		free(icopy);
+		free(mcopy);
+		return -ENOMEM;
+	}
+	free(m->reasoning_items);
+	free(m->reasoning_model);
+	m->reasoning_items = icopy;
+	m->reasoning_model = mcopy;
+	return 0;
+}
+
+/* Add the parsed reasoning items and their model to obj. A string that
+ * does not parse as an array is left out. */
+static int
+add_reasoning_items(cJSON *obj, const struct clm_message *m)
+{
+	cJSON *items;
+
+	if (m->reasoning_items == NULL || m->reasoning_model == NULL)
+		return 0;
+	items = cJSON_Parse(m->reasoning_items);
+	if (!cJSON_IsArray(items)) {
+		cJSON_Delete(items);
+		return 0;
+	}
+	if (!cJSON_AddItemToObject(obj, "reasoning_items", items)) {
+		cJSON_Delete(items);
+		return -ENOMEM;
+	}
+	if (cJSON_AddStringToObject(
+	        obj, "reasoning_model", m->reasoning_model) == NULL)
+		return -ENOMEM;
 	return 0;
 }
 
@@ -1172,6 +1226,8 @@ clm_message_to_json(
 		cJSON_AddItemToObject(msg,
 		    m->reasoning_key ? "reasoning" : "reasoning_content", jr);
 	}
+	if (m->role == CLM_ROLE_ASSISTANT && add_reasoning_items(msg, m) < 0)
+		return NULL;
 
 	cJSON *ret = msg;
 	msg = NULL;
@@ -1264,6 +1320,8 @@ clm_message_to_json_full(
 	        (m->reasoning_key &&
 	            cJSON_AddStringToObject(
 	                msg, "reasoning_key", "reasoning") == NULL)))
+		return NULL;
+	if (add_reasoning_items(msg, m) < 0)
 		return NULL;
 
 	if (!TAILQ_EMPTY(&m->tool_calls)) {
@@ -1365,6 +1423,21 @@ clm_message_from_json(
 	    clm_message_set_reasoning(
 	        m, reasoning, strlen(reasoning), key_reasoning) < 0)
 		goto fail_nomem;
+	{
+		const cJSON *jitems =
+		    cJSON_GetObjectItemCaseSensitive(obj, "reasoning_items");
+		const char *rmodel = cJSON_GetStringValue(
+		    cJSON_GetObjectItemCaseSensitive(obj, "reasoning_model"));
+
+		if (cJSON_IsArray(jitems) && rmodel != NULL) {
+			autofree char *items = cJSON_PrintUnformatted(jitems);
+
+			if (items == NULL ||
+			    clm_message_set_reasoning_items(m, items, rmodel) <
+			        0)
+				goto fail_nomem;
+		}
+	}
 	if (jtcs == NULL)
 		return 0;
 

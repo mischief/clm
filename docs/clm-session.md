@@ -233,6 +233,21 @@ Present when the server named the reasoning field
 instead of
 *reasoning\_content*.
 
+*reasoning\_items*
+
+The reasoning items of this reply from an
+"openai-responses"
+provider, as the server sent them: an array of objects, usually with
+encrypted content.
+When a request cannot continue the server's stored chain, for example
+after a resume, clm sends these items back before the reply.
+
+*reasoning\_model*
+
+The model that made
+*reasoning\_items*.
+Only that model gets them back.
+
 The system prompt is not written as a message.
 It is rebuilt from the configuration when the session resumes, so a
 change to the prompt or to the tool set takes effect on the next run.

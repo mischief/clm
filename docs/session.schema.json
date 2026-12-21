@@ -132,6 +132,15 @@
         "reasoning_key": {
           "description": "The field name the server used for the reasoning, when it was not reasoning_content.",
           "const": "reasoning"
+        },
+        "reasoning_items": {
+          "description": "The Responses API reasoning items of this reply, kept as the server sent them. Assistant messages only.",
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "reasoning_model": {
+          "description": "The model that made reasoning_items. Only this model gets them back.",
+          "type": "string"
         }
       },
       "allOf": [

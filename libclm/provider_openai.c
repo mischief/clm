@@ -185,6 +185,19 @@ openai_build_request(
 	if (carry_tool_images(
 	        cJSON_GetObjectItemCaseSensitive(req, "messages")) < 0)
 		goto fail;
+	{
+		cJSON *m;
+
+		/* Responses API reasoning items do not go to this API. */
+		cJSON_ArrayForEach(
+		    m, cJSON_GetObjectItemCaseSensitive(req, "messages"))
+		{
+			cJSON_DeleteItemFromObjectCaseSensitive(
+			    m, "reasoning_items");
+			cJSON_DeleteItemFromObjectCaseSensitive(
+			    m, "reasoning_model");
+		}
+	}
 	if (llm->send_reasoning == CLM_REASONING_NONE ||
 	    llm->send_reasoning == CLM_REASONING_TASK) {
 		cJSON *msgs = cJSON_GetObjectItemCaseSensitive(req, "messages");

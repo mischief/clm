@@ -662,6 +662,8 @@ clm_agent_free(struct clm_agent *agent)
 	agent->pending_notify = NULL;
 	free(agent->batch_reasoning);
 	agent->batch_reasoning = NULL;
+	free(agent->batch_reasoning_items);
+	agent->batch_reasoning_items = NULL;
 	if (agent->inflight != NULL) {
 		struct clm_http_call *call = agent->inflight;
 
@@ -1084,6 +1086,7 @@ struct clm_async_turn {
 	char *reasoning; /* assembled reasoning */
 	size_t reasoning_len, reasoning_cap;
 	bool reasoning_key;        /* the server sent "reasoning" */
+	cJSON *reasoning_items;    /* Responses API reasoning items */
 	struct stream_call *calls; /* assembled tool calls, by index */
 	size_t ncalls;
 	char *finish_reason; /* captured from the stream */
@@ -1120,6 +1123,7 @@ clm_async_turn_free(struct clm_async_turn *turn)
 	free(turn->line);
 	free(turn->content);
 	free(turn->reasoning);
+	cJSON_Delete(turn->reasoning_items);
 	free(turn->finish_reason);
 	for (i = 0; i < turn->ncalls; i++) {
 		free(turn->calls[i].id);
@@ -1173,6 +1177,23 @@ chain_note_response(struct clm_agent *agent, cJSON *parsed, size_t msgs)
 	free(agent->resp_chain_id);
 	agent->resp_chain_id = strdup(rid->valuestring);
 	agent->resp_chain_sent = agent->resp_chain_id != NULL ? msgs : 0;
+}
+
+/* Move the reasoning items a normalized reply or chunk carries onto the
+ * turn. */
+static void
+turn_take_reasoning_items(struct clm_async_turn *turn, cJSON *obj)
+{
+	cJSON *arr, *item;
+
+	arr = cJSON_GetObjectItemCaseSensitive(obj, "provider_reasoning_items");
+	if (!cJSON_IsArray(arr))
+		return;
+	if (turn->reasoning_items == NULL &&
+	    (turn->reasoning_items = cJSON_CreateArray()) == NULL)
+		return;
+	while ((item = cJSON_DetachItemFromArray(arr, 0)) != NULL)
+		cJSON_AddItemToArray(turn->reasoning_items, item);
 }
 
 static void on_llm_rl_timer(void *arg);
@@ -1261,6 +1282,8 @@ turn_reset_response(struct clm_async_turn *turn)
 	turn->reasoning = NULL;
 	turn->reasoning_len = turn->reasoning_cap = 0;
 	turn->reasoning_key = false;
+	cJSON_Delete(turn->reasoning_items);
+	turn->reasoning_items = NULL;
 	free(turn->finish_reason);
 	turn->finish_reason = NULL;
 	for (i = 0; i < turn->ncalls; i++) {
@@ -2255,6 +2278,13 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 	bool keep_reasoning = turn->reasoning_len > 0 &&
 	    (agent->llm->provider == CLM_PROVIDER_OPENAI ||
 	        agent->llm->provider == CLM_PROVIDER_OLLAMA);
+	/* Responses reasoning items stay opaque, for a replay when the
+	 * server-side chain breaks. */
+	autofree char *items =
+	    agent->llm->provider == CLM_PROVIDER_OPENAI_RESPONSES &&
+	        cJSON_GetArraySize(turn->reasoning_items) > 0
+	    ? cJSON_PrintUnformatted(turn->reasoning_items)
+	    : NULL;
 
 	/* A content filter is not a successful empty answer.  The UI has
 	 * already received the finish notification, but complete the turn as an
@@ -2299,6 +2329,9 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 			agent->batch_reasoning_len = turn->reasoning_len;
 			agent->batch_reasoning_key = turn->reasoning_key;
 		}
+		free(agent->batch_reasoning_items);
+		agent->batch_reasoning_items = items;
+		items = NULL;
 		r = clm_tools_dispatch(agent, tool_calls);
 		if (r < 0)
 			agent_fail(agent, "failed to dispatch tools", r);
@@ -2332,9 +2365,12 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
-		if (keep_reasoning &&
-		    clm_message_set_reasoning(m, turn->reasoning,
-		        turn->reasoning_len, turn->reasoning_key) < 0) {
+		if ((keep_reasoning &&
+		        clm_message_set_reasoning(m, turn->reasoning,
+		            turn->reasoning_len, turn->reasoning_key) < 0) ||
+		    (items != NULL &&
+		        clm_message_set_reasoning_items(
+		            m, items, agent->llm->model) < 0)) {
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
@@ -2683,6 +2719,7 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 			clm_agent_set_error(agent, emsg);
 	}
 	chain_note_response(agent, turn->parsed, turn->history_msgs);
+	turn_take_reasoning_items(turn, turn->parsed);
 	agent_finish(agent, tool_calls,
 	    content ? cJSON_GetStringValue(content) : NULL,
 	    response_finish_reason(turn->parsed), false, turn);
@@ -2841,6 +2878,7 @@ stream_handle_line(struct clm_async_turn *turn)
 			turn->usage.tokens_per_sec = turn->stream_tps;
 	}
 
+	turn_take_reasoning_items(turn, obj);
 	choices = cJSON_GetObjectItemCaseSensitive(obj, "choices");
 	if (choices == NULL || !cJSON_IsArray(choices))
 		return;
