@@ -1012,7 +1012,7 @@ auto_warn_no_hook(struct app *a)
 {
 	if (a->auto_mode && clm_agent_pre_tool_hook_count(a->fa.agent) == 0)
 		notice(a,
-		    "auto mode: no pre_tool hook loaded; every tool call "
+		    "auto mode on: no pre_tool hook loaded; every tool call "
 		    "runs");
 }
 
@@ -1024,10 +1024,12 @@ cmd_auto(struct app *a, const char *arg)
 		notice(a, "auto mode off: tool calls ask");
 	} else {
 		a->auto_mode = true;
-		notice(a,
-		    "auto mode on: tool calls run unless a hook blocks or "
-		    "asks");
-		auto_warn_no_hook(a);
+		if (clm_agent_pre_tool_hook_count(a->fa.agent) > 0)
+			notice(a,
+			    "auto mode on: tool calls run unless a hook blocks "
+			    "or asks");
+		else
+			auto_warn_no_hook(a);
 	}
 	mode_update(a);
 }

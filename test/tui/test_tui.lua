@@ -1472,6 +1472,16 @@ tests.auto_no_hook = function(url)
 	    "auto_no_hook: the call runs")
 	check(not has(t:text(), "allow tool"),
 	    "auto_no_hook: no permission prompt")
+
+	-- /auto prints one notice, not a second one about the hook.
+	t:send("/auto off\r")
+	t:wait_for("auto mode off", 8)
+	local _, before = t:text():gsub("%[auto mode", "")
+	t:send("/auto\r")
+	t:wait_for("[auto]", 8)
+	local _, after = t:text():gsub("%[auto mode", "")
+	check(after == before + 1 and not has(t:text(), "unless a hook"),
+	    "auto_no_hook: /auto prints one notice")
 	t:close()
 
 	local code, out = run_both({ BIN, "-u", url, "-m", "mock-model",

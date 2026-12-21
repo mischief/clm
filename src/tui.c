@@ -3290,9 +3290,9 @@ static void
 auto_warn_no_hook(struct ui *u)
 {
 	if (u->auto_mode && clm_agent_pre_tool_hook_count(u->fa.agent) == 0)
-		ui_push(u, ST_ERROR,
-		    "\n[auto mode: no pre_tool hook loaded; every tool call "
-		    "runs]\n");
+		ui_push(u, ST_META,
+		    "\n[auto mode on: no pre_tool hook loaded; every tool "
+		    "call runs]\n");
 }
 
 static void
@@ -3306,10 +3306,12 @@ cmd_auto(struct ui *u, const char *arg)
 		return;
 	}
 	u->auto_mode = true;
-	ui_push(u, ST_META,
-	    "\n[auto mode on: tool calls run unless a hook blocks "
-	    "or asks]\n");
-	auto_warn_no_hook(u);
+	if (clm_agent_pre_tool_hook_count(u->fa.agent) > 0)
+		ui_push(u, ST_META,
+		    "\n[auto mode on: tool calls run unless a hook blocks "
+		    "or asks]\n");
+	else
+		auto_warn_no_hook(u);
 }
 
 static void
