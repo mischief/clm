@@ -1052,6 +1052,7 @@ agent_turn_done(struct clm_agent *agent, int status)
 	autofree char *notify = pending_notify_pop(agent);
 	struct clm_turn_info info = {.event = CLM_TURN_END, .status = status};
 
+	agent->finishing = false;
 	if (status == 0 && agent->n_turn_hooks > 0)
 		text = final_assistant_text(agent);
 	info.text = text;
@@ -2290,6 +2291,25 @@ emit_usage(struct clm_agent *agent, const struct clm_usage *usage)
 		agent->cb_on_usage(usage, agent->cb_user);
 }
 
+static void agent_keep_partial(
+    struct clm_agent *agent, const struct clm_async_turn *turn);
+
+/* End the turn as cancelled if a callback asked for it after the reply
+ * arrived. Its tool calls do not run. Returns true if it did. */
+static bool
+agent_finish_cancelled(
+    struct clm_agent *agent, const struct clm_async_turn *turn)
+{
+	if (!agent->cancelling)
+		return false;
+	agent_keep_partial(agent, turn);
+	agent->state = CLM_STATE_COMPLETE;
+	if (agent->cb_on_state)
+		agent->cb_on_state(agent->state, agent->cb_user);
+	agent_turn_done(agent, -ECANCELED);
+	return true;
+}
+
 /*
  * Finalize a completed model message: dispatch tool calls if present, else
  * record the assistant text and end the turn. tool_calls is borrowed (the
@@ -2315,6 +2335,9 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 	        cJSON_GetArraySize(turn->reasoning_items) > 0
 	    ? cJSON_PrintUnformatted(turn->reasoning_items)
 	    : NULL;
+
+	if (agent_finish_cancelled(agent, turn))
+		return;
 
 	/* A content filter is not a successful empty answer.  The UI has
 	 * already received the finish notification, but complete the turn as an
@@ -2351,6 +2374,10 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		agent->state = CLM_STATE_CALLING_TOOL;
 		if (agent->cb_on_state)
 			agent->cb_on_state(agent->state, agent->cb_user);
+		/* on_state may have cancelled. After the dispatch below, a
+		 * cancel goes to the batch. */
+		if (agent_finish_cancelled(agent, turn))
+			return;
 		free(agent->batch_reasoning);
 		agent->batch_reasoning = NULL;
 		if (keep_reasoning) {
@@ -2362,6 +2389,7 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		free(agent->batch_reasoning_items);
 		agent->batch_reasoning_items = items;
 		items = NULL;
+		agent->finishing = false;
 		r = clm_tools_dispatch(agent, tool_calls);
 		if (r < 0)
 			agent_fail(agent, "failed to dispatch tools", r);
@@ -2506,6 +2534,7 @@ clm_http_success_cb_wrapper(struct clm_http_response *resp, void *user)
 	int status = resp ? resp->status_code : -1;
 
 	agent->inflight = NULL; /* request has completed */
+	agent->finishing = true;
 	clm_debug("status=%d streaming=%d", status, turn->streaming);
 
 	if (status != 200) {
@@ -3017,7 +3046,7 @@ clm_http_data_cb_wrapper(const char *data, size_t len, void *user)
  * the reply was cut. Tool calls of the partial reply are dropped.
  */
 static void
-agent_keep_partial(struct clm_agent *agent, struct clm_async_turn *turn)
+agent_keep_partial(struct clm_agent *agent, const struct clm_async_turn *turn)
 {
 	static const char mark[] = "\n\n[reply cancelled]";
 	struct clm_message *m;
@@ -3545,6 +3574,12 @@ clm_agent_cancel(struct clm_agent *agent)
 		 */
 		agent->cancelling = true;
 		clm_tools_cancel(agent);
+		return 0;
+	}
+	if (agent->finishing && agent_busy(agent)) {
+		/* A callback between the reply and its tool calls:
+		 * agent_finish sees the flag and ends the turn. */
+		agent->cancelling = true;
 		return 0;
 	}
 	return -EINVAL; /* nothing in flight */
@@ -4145,6 +4180,7 @@ clm_agent_start_turn(struct clm_agent *agent)
 	size_t turn_ctx_bytes = 0;
 	size_t msgs_in_history;
 
+	agent->finishing = false;
 	agent_flush_pending_notify(agent);
 	if (!agent->caps_frozen) {
 		agent->schema_vision = agent->vision;

@@ -172,6 +172,9 @@ struct clm_agent {
 	/* The turn's in-flight HTTP request (for cancellation), else NULL. */
 	struct clm_http_call *inflight;
 	bool cancelling; /* a cancel is unwinding the current turn */
+	/* A reply arrived and agent_finish has not acted on it yet. A cancel
+	 * from the callbacks in between ends the turn there. */
+	bool finishing;
 	/* True while a clm_agent_compact() call was triggered internally
 	 * from clm_agent_tools_done() (mid-chain, between a tool batch
 	 * finishing and the next LLM call) rather than by an explicit

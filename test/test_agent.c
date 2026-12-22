@@ -37,7 +37,9 @@ struct tstate {
 	const char *const *volatile_tools;
 	int64_t context_size;
 	int64_t autocompact_tokens;
-	int cancel_on_text; /* on_assistant_text cancels the turn once */
+	int cancel_on_text;  /* on_assistant_text cancels the turn once */
+	int cancel_on_usage; /* on_usage cancels the turn; result in cancel_rc */
+	int cancel_rc;
 	int turn_done;
 	int turn_status;
 	size_t asst_len;
@@ -156,6 +158,10 @@ on_usage(const struct clm_usage *usage, void *user)
 	struct tstate *st = user;
 	st->got_usage = 1;
 	st->usage = *usage;
+	if (st->cancel_on_usage) {
+		st->cancel_on_usage = 0;
+		st->cancel_rc = clm_agent_cancel(st->agent);
+	}
 }
 
 static void
@@ -4291,6 +4297,71 @@ test_notify_separate(uv_loop_t *loop)
 	teardown(&st, srv);
 }
 
+/* A cancel from on_usage, after a reply with a tool call has arrived and
+ * before the call runs, ends the turn: the tool does not run. */
+static void
+test_cancel_from_usage_cb(uv_loop_t *loop)
+{
+	for (int stream = 0; stream < 2; stream++) {
+		struct tstate st = {0};
+		struct canned_server *srv;
+		struct clm_tool_def def = {0};
+
+		st.loop = loop;
+		st.stream = stream;
+		srv = canned_start(loop);
+		CHECK(srv != NULL, "canned_start");
+		if (stream)
+			canned_reply(srv,
+			    "data: {\"choices\":[{\"index\":0,\"delta\":"
+			    "{\"tool_calls\":[{\"index\":0,\"id\":\"c1\","
+			    "\"type\":\"function\",\"function\":{\"name\":"
+			    "\"echo_hello\",\"arguments\":\"{}\"}}]},"
+			    "\"finish_reason\":\"tool_calls\"}]}\n\n"
+			    "data: "
+			    "{\"choices\":[],\"usage\":{\"prompt_tokens\":"
+			    "5,\"completion_tokens\":2,\"total_tokens\":7}}\n\n"
+			    "data: [DONE]\n\n");
+		else
+			canned_reply(srv,
+			    "{\"choices\":[{\"finish_reason\":\"tool_calls\","
+			    "\"index\":0,\"message\":{\"role\":\"assistant\","
+			    "\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\","
+			    "\"type\":\"function\",\"function\":{\"name\":"
+			    "\"echo_hello\",\"arguments\":\"{}\"}}]}}],"
+			    "\"usage\":{\"prompt_tokens\":5,"
+			    "\"completion_tokens\":2,\"total_tokens\":7}}");
+		canned_reply(srv, final_reply);
+		canned_reply(srv, final_reply);
+
+		st.agent = make_agent(&st, canned_port(srv));
+		def.name = "echo_hello";
+		def.description = "echo hello";
+		def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+		def.invoke = echo_hello;
+		CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+		st.cancel_on_usage = 1;
+		CHECK(
+		    clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+		run_until_done(&st);
+		CHECK(st.got_usage, "usage cancel: on_usage ran");
+		CHECK(st.cancel_rc == 0, "usage cancel: cancel accepted");
+		CHECK(st.turn_status == -ECANCELED,
+		    "usage cancel: turn is cancelled");
+		CHECK(
+		    st.tool_results == 0, "usage cancel: the tool did not run");
+		CHECK(canned_request_count(srv) == 1,
+		    "usage cancel: no request after the cancel");
+
+		st.turn_done = 0;
+		CHECK(clm_agent_submit(st.agent, "again") == 0, "submit again");
+		run_until_done(&st);
+		CHECK(st.turn_status == 0, "usage cancel: the next turn runs");
+
+		teardown(&st, srv);
+	}
+}
 /* (g3e) Anthropic: a message queued during a tool rides after the
  * tool_result blocks, and an empty reply leaves an assistant turn in history so
  * the next prompt is a turn of its own. */
@@ -6228,6 +6299,7 @@ test_agent_suite(void *arg)
 	test_anthropic_oauth_reply(&loop);
 	test_anthropic_tool_call(&loop);
 	test_anthropic_empty_after_tool(&loop);
+	test_cancel_from_usage_cb(&loop);
 	test_notify_separate(&loop);
 	test_cancel_from_text_cb(&loop);
 	test_anthropic_stream(&loop);

@@ -328,6 +328,9 @@ itself, or any running tool calls) and ends the turn via
 with status
 `ECANCELED`.
 Safe to call from inside a callback, e.g. a UI's key handler.
+A cancel from a callback that runs after a reply arrives, such as
+*on\_usage*,
+ends the turn before the reply's tool calls run.
 
 **clm\_agent\_compact**()
 summarizes the conversation so far and folds older turns into that

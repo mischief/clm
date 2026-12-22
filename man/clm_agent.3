@@ -310,6 +310,9 @@ itself, or any running tool calls) and ends the turn via
 with status
 .Er ECANCELED .
 Safe to call from inside a callback, e.g. a UI's key handler.
+A cancel from a callback that runs after a reply arrives, such as
+.Va on_usage ,
+ends the turn before the reply's tool calls run.
 .Pp
 .Fn clm_agent_compact
 summarizes the conversation so far and folds older turns into that
