@@ -98,6 +98,11 @@ struct clm_http_request {
 	char curl_errbuf[CURL_ERROR_SIZE];
 	int closing;
 	bool starting;
+	/* A cancel inside data_cb cannot remove the handle while curl is in
+	 * its write callback. It sets cancel_pending, and the write callback
+	 * then returns 0 so curl ends the transfer. */
+	bool in_data_cb;
+	bool cancel_pending;
 };
 
 static size_t
@@ -147,10 +152,13 @@ http_write_callback(void *contents, size_t size, size_t nmemb, void *userp)
 		return 0;
 	}
 
-	if (streaming)
+	if (streaming) {
+		req->in_data_cb = true;
 		req->data_cb(contents, realsize, req->user);
+		req->in_data_cb = false;
+	}
 
-	return realsize;
+	return req->cancel_pending ? 0 : realsize;
 }
 
 static void http_request_complete(struct clm_http_request *req);
@@ -759,6 +767,11 @@ clm_http_async_cancel(struct clm_http_request *req)
 	req->state = CLM_HTTP_ERROR;
 	req->error_code = -ECANCELED;
 	(void)snprintf(req->error_msg, sizeof(req->error_msg), "cancelled");
+	if (req->in_data_cb) {
+		/* Teardown runs when curl reports the aborted transfer. */
+		req->cancel_pending = true;
+		return;
+	}
 	http_request_teardown(req);
 }
 

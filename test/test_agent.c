@@ -37,6 +37,7 @@ struct tstate {
 	const char *const *volatile_tools;
 	int64_t context_size;
 	int64_t autocompact_tokens;
+	int cancel_on_text; /* on_assistant_text cancels the turn once */
 	int turn_done;
 	int turn_status;
 	size_t asst_len;
@@ -67,6 +68,10 @@ on_assistant_text(const char *text, void *user)
 	    sizeof(st->assistant) - st->asst_len, "%s", text ? text : "");
 	if (n > 0)
 		st->asst_len += (size_t)n;
+	if (st->cancel_on_text) {
+		st->cancel_on_text = 0;
+		(void)clm_agent_cancel(st->agent);
+	}
 }
 
 static void
@@ -4152,6 +4157,52 @@ notify_hello(struct clm_tool_invocation *inv, void *user)
 	clm_tool_complete(inv, "hello");
 }
 
+/* A cancel from the streamed-text callback, with more of the stream in the
+ * same buffer, ends the turn at once and shows no more text. */
+static void
+test_cancel_from_text_cb(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+
+	st.loop = loop;
+	st.stream = 1;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply(srv,
+	    "data: {\"choices\":[{\"index\":0,\"delta\":"
+	    "{\"content\":\"one \"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":"
+	    "{\"content\":\"two \"}}]}\n\n"
+	    "data: {\"choices\":[{\"index\":0,\"delta\":"
+	    "{\"content\":\"three\"},\"finish_reason\":\"stop\"}]}\n\n"
+	    "data: [DONE]\n\n");
+	canned_reply(srv,
+	    "data: {\"choices\":[{\"index\":0,\"delta\":"
+	    "{\"content\":\"after\"},\"finish_reason\":\"stop\"}]}\n\n"
+	    "data: [DONE]\n\n");
+
+	st.agent = make_agent(&st, canned_port(srv));
+	st.cancel_on_text = 1;
+	CHECK(clm_agent_submit(st.agent, "count") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status == -ECANCELED, "text cancel: turn is cancelled");
+	CHECK(strcmp(st.assistant, "one ") == 0,
+	    "text cancel: no text after the cancel");
+
+	/* The agent still works, and the loop runs on without the old
+	 * stream. */
+	st.turn_done = 0;
+	st.asst_len = 0;
+	st.assistant[0] = '\0';
+	CHECK(clm_agent_submit(st.agent, "again") == 0, "submit again");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0 && strcmp(st.assistant, "after") == 0,
+	    "text cancel: the next turn runs");
+
+	teardown(&st, srv);
+}
+
 /* Queue two messages while the tool runs. */
 static void
 notify_two(struct clm_tool_invocation *inv, void *user)
@@ -6178,6 +6229,7 @@ test_agent_suite(void *arg)
 	test_anthropic_tool_call(&loop);
 	test_anthropic_empty_after_tool(&loop);
 	test_notify_separate(&loop);
+	test_cancel_from_text_cb(&loop);
 	test_anthropic_stream(&loop);
 	test_recover_after_error(&loop);
 	test_set_provider_after_error(&loop);
