@@ -177,6 +177,9 @@ struct clm_agent {
 	/* A reply arrived and agent_finish has not acted on it yet. A cancel
 	 * from the callbacks in between ends the turn there. */
 	bool finishing;
+	/* The last reply was empty, so the history holds a placeholder that
+	 * the model did not write. */
+	bool empty_reply;
 	/* True while a clm_agent_compact() call was triggered internally
 	 * from clm_agent_tools_done() (mid-chain, between a tool batch
 	 * finishing and the next LLM call) rather than by an explicit

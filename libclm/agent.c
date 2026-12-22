@@ -462,8 +462,9 @@ final_assistant_text(struct clm_agent *agent)
 	const struct clm_compressor *cz = agent->compressor;
 	char *plain = NULL;
 
+	/* An empty reply's placeholder is not the model's text. */
 	if (m == NULL || m->role != CLM_ROLE_ASSISTANT || m->content == NULL ||
-	    !TAILQ_EMPTY(&m->tool_calls))
+	    !TAILQ_EMPTY(&m->tool_calls) || agent->empty_reply)
 		return NULL;
 	if (!m->content_compressed)
 		return strdup(m->content);
@@ -995,6 +996,7 @@ clm_agent_submit(struct clm_agent *agent, const char *prompt)
 	agent->iteration = 0;
 	agent->gate_denials = 0;
 	agent->cancelling = false; /* fresh turn: clear any prior cancel */
+	agent->empty_reply = false;
 
 	if (agent->cb_on_state)
 		agent->cb_on_state(agent->state, agent->cb_user);
@@ -2412,6 +2414,7 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 			agent_fail(agent, "out of memory", -ENOMEM);
 			return;
 		}
+		agent->empty_reply = true;
 		clm_agent_emit_message(agent, m);
 	} else {
 		struct clm_message *m;

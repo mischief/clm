@@ -146,7 +146,8 @@ agent by hand.
   fails while a turn runs.
 - `a:stop_reason()` is why the last turn's final response ended, as a
   string (`"stop"`, `"length"`, `"tool_calls"`, ...), or nil before any
-  turn.
+  turn. A reply with no text gives `"empty"`, or `"length"` when the
+  token limit ended it; the turn then returns `""` as its text.
 - `a:cancel()`, `a:history()` (the messages as tables), `a:state()`,
   `a:error()`, `a:close()`. Closing ends a turn that waits on the agent.
 

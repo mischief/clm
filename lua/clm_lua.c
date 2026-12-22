@@ -363,7 +363,11 @@ cb_finish(enum clm_finish_reason reason, void *user)
 	struct lagent *la = user;
 	lua_State *mainL = la->c->L;
 
-	la->last_finish = (int)reason;
+	/* EMPTY follows the reply's own finish. Keep LENGTH: it says why
+	 * the reply is empty. */
+	if (!(reason == CLM_FINISH_EMPTY &&
+	        la->last_finish == CLM_FINISH_LENGTH))
+		la->last_finish = (int)reason;
 	if (!push_cb(la, "on_finish"))
 		return;
 	lua_pushstring(mainL, finish_name((int)reason));

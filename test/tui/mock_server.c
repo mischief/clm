@@ -62,6 +62,7 @@ struct conn {
 	size_t len;
 	size_t cap;
 	bool served;
+	bool empty; /* reply with no text, stopped by the token limit */
 	struct frame *frames;
 	size_t nframes;
 	size_t next;
@@ -435,8 +436,14 @@ script_whole(struct conn *c)
 	cJSON_AddNumberToObject(choice, "index", 0);
 	cJSON_AddItemToObject(choice, "message", message);
 	cJSON_AddStringToObject(message, "role", "assistant");
-	cJSON_AddStringToObject(message, "content", REPLY_MD);
-	cJSON_AddStringToObject(choice, "finish_reason", "stop");
+	/* "emptytest": the token limit ran out before any text. */
+	if (c->empty) {
+		cJSON_AddNullToObject(message, "content");
+		cJSON_AddStringToObject(choice, "finish_reason", "length");
+	} else {
+		cJSON_AddStringToObject(message, "content", REPLY_MD);
+		cJSON_AddStringToObject(choice, "finish_reason", "stop");
+	}
 	cJSON_AddItemToObject(root, "usage", usage);
 	cJSON_AddNumberToObject(usage, "prompt_tokens", 11);
 	cJSON_AddNumberToObject(usage, "completion_tokens", 42);
@@ -580,6 +587,11 @@ build_reply(struct conn *c, const char *body)
 	msgs = cJSON_GetObjectItemCaseSensitive(root, "messages");
 	stream = cJSON_GetObjectItemCaseSensitive(root, "stream");
 	if (!cJSON_IsTrue(stream)) {
+		cJSON_ArrayForEach(m, msgs)
+		{
+			if (has_ci(msg_content(m), "emptytest"))
+				c->empty = true;
+		}
 		script_whole(c);
 		cJSON_Delete(root);
 		return;

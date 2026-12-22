@@ -58,6 +58,13 @@ do
     local r = clm.complete{ url = url, model = "mock", prompt = "hello",
         max_tokens = 64, seed = 7 }
     check(r ~= nil and #r.text > 0, "request options: clm.complete takes them")
+-- A reply the token limit left empty: no placeholder text, and the stop
+-- reason says why.
+do
+    local r = clm.complete{ url = url, model = "mock", prompt = "emptytest" }
+    check(r ~= nil and r.text == "", "empty reply: the text is empty")
+    check(r ~= nil and r.stop_reason == "length",
+        "empty reply: the stop reason is length")
 end
 
 -- A Lua tool runs in a coroutine and may sleep.
