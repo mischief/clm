@@ -618,18 +618,17 @@ cb_state(enum clm_agent_state st, void *user)
 		u->dirty = true;
 	}
 
-	/* Check for mid-turn steering at decision points: after tool batch
-	 * completes, before/after LLM response, before tool calls. */
+	/* Steer mid-turn: at CALLING_TOOL<->THINKING the agent queues the
+	 * text for its next call. At COMPLETE the text would start a new turn
+	 * inside this callback, and the state set below would hide it.
+	 * cb_turn_done sends those lines. */
 	if (u->steering_nqueue > 0) {
 		enum clm_agent_state prev = u->prev_state;
-		/* Inject after tools finish (CALLING_TOOL→THINKING), after LLM
-		 * finishes thinking (THINKING→CALLING_TOOL or
-		 * THINKING→COMPLETE). */
+
 		if ((prev == CLM_STATE_CALLING_TOOL &&
 		        st == CLM_STATE_THINKING) ||
 		    (prev == CLM_STATE_THINKING &&
-		        (st == CLM_STATE_CALLING_TOOL ||
-		            st == CLM_STATE_COMPLETE)))
+		        st == CLM_STATE_CALLING_TOOL))
 			drain_steering_queue(u);
 	}
 
@@ -3030,18 +3029,10 @@ drain_steering_one(struct ui *u)
 	 * history (the prefixed text) to keep cb_message from re-showing it. */
 	echo_note(u, send);
 
-	/*
-	 * clm_agent_notify(), not clm_agent_submit(): two of the three
-	 * decision points this fires at (the CALLING_TOOL<->THINKING
-	 * transitions) still have the agent's state set to THINKING or
-	 * CALLING_TOOL at this exact instant, and clm_agent_submit()
-	 * unconditionally rejects those with "turn already in progress".
-	 * notify() queues the text in that case and puts it in history at
-	 * the turn's next LLM call, so the model reads it on the next round
-	 * trip of the chain already running; it only submits right away --
-	 * starting a genuinely new turn -- at the third decision point
-	 * (THINKING->COMPLETE), where the agent is actually free.
-	 */
+	/* clm_agent_notify, not clm_agent_submit: mid-turn the agent is busy
+	 * and submit refuses. notify queues the text for the turn's next LLM
+	 * call. From cb_turn_done the agent is free, and notify starts a new
+	 * turn. */
 	prev_state = clm_agent_get_state(u->fa.agent);
 	r = clm_agent_notify(u->fa.agent, send);
 	if (r < 0) {

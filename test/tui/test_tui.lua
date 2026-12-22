@@ -1519,6 +1519,29 @@ tests.queue_two = function(url)
 	t:close()
 end
 
+tests.queue_status = function(url)
+	-- A line queued behind a reply starts the next turn when the reply
+	-- ends. While that turn streams, the status bar says thinking.
+	local t = driver.new(BIN, url, { rows = 20, cols = 90 })
+
+	t:wait_for("online", 8)
+	t:send("slowtest first\r")
+	t:pump(0.15)
+	t:send("second\r")
+	must(t:wait_for("(queued)", 3), "queue_status: the line is queued")
+	must(wait_until(function()
+		return count(session_logs(), '"role":"assistant"') >= 1
+	end, 10, t), "queue_status: the first reply ends")
+	t:pump(0.3)
+	local st = status_line(t)
+	check(has(st, "thinking"),
+	    "queue_status: the queued turn shows thinking, got: " .. st)
+	wait_until(function()
+		return count(session_logs(), '"role":"assistant"') >= 2
+	end, 15, t)
+	t:close()
+end
+
 tests.mcp_spawn_fail = function(url)
 	-- A stdio MCP server whose command does not exist: uv_spawn fails
 	-- after libuv has already put the client's pipe and process handles
@@ -1930,7 +1953,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
 	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error",
-	"auto_no_hook", "queue_two" }
+	"auto_no_hook", "queue_two", "queue_status" }
 
 local selected = {}
 for i = 1, #arg do
