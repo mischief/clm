@@ -17,10 +17,8 @@
  *     not a dedicated "tool" role; consecutive canonical tool messages
  *     (the results of one batch of parallel tool calls) are merged into a
  *     single such user message, matching how Anthropic expects them.
- *   - "max_tokens" is required (clm has no per-request token budget config,
- *     so a fixed generous default is used -- see CLM_ANTHROPIC_MAX_TOKENS).
- *     Anthropic never picks a smaller finish itself; whatever this macro
- *     names is the hard ceiling on any single response's output tokens.
+ *   - "max_tokens" is required. The default is CLM_ANTHROPIC_MAX_TOKENS;
+ *     clm_agent_set_max_tokens replaces it.
  *   - tool schemas use "input_schema" instead of "function.parameters",
  *     and carry an explicit "type":"custom" to disambiguate from
  *     Anthropic's built-in tool types (optional per spec, but sent
@@ -45,14 +43,9 @@
 
 #define CLM_ANTHROPIC_VERSION "2023-06-01"
 
-/* Anthropic requires max_tokens on every request; clm has no per-request
- * token-budget knob (see struct clm_cfg), so use a fixed, generous default
- * rather than growing new public config surface for this one provider.
- * 4096 (the old value here) is the legacy Claude 3.x ceiling and was
- * routinely hit on ordinary answers with newer models, truncating output
- * mid-turn (finish_reason "max_tokens" -> CLM_FINISH_LENGTH); 64000 is the
- * highest limit current Sonnet/Opus/Haiku 4.x generations accept without an
- * anthropic-beta output-window header. */
+/* Anthropic requires max_tokens on every request. This default is the
+ * highest limit current models accept without an anthropic-beta
+ * output-window header. clm_agent_set_max_tokens replaces it per turn. */
 #define CLM_ANTHROPIC_MAX_TOKENS 64000
 
 /* Claude Code CLI fingerprint for the subscription OAuth path. The server

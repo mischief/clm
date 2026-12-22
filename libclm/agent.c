@@ -701,6 +701,7 @@ clm_agent_free(struct clm_agent *agent)
 	clm_files_clear(agent);
 	free(agent->compact_body);
 	free(agent->compact_effort);
+	cJSON_Delete(agent->request_extra);
 	for (size_t i = 0; i < agent->n_prompt_parts; i++) {
 		free(agent->prompt_parts[i].key);
 		free(agent->prompt_parts[i].text);
@@ -3607,6 +3608,67 @@ clm_agent_set_response_schema(struct clm_agent *agent, const char *schema)
 	return clm_llm_set_response_schema(agent->llm, schema);
 }
 
+int
+clm_agent_set_max_tokens(struct clm_agent *agent, int64_t max_tokens)
+{
+	ASSERT_RETURN(agent != NULL && max_tokens >= 0, -EINVAL);
+	agent->max_tokens = max_tokens;
+	return 0;
+}
+
+int
+clm_agent_set_request_extra(struct clm_agent *agent, const char *json)
+{
+	cJSON *j = NULL;
+
+	ASSERT_RETURN(agent != NULL, -EINVAL);
+	if (json != NULL) {
+		j = cJSON_Parse(json);
+		if (!cJSON_IsObject(j)) {
+			cJSON_Delete(j);
+			return -EINVAL;
+		}
+	}
+	cJSON_Delete(agent->request_extra);
+	agent->request_extra = j;
+	return 0;
+}
+
+/* Put the caller's output limit and extra keys into a turn request. */
+static int
+agent_apply_request_opts(struct clm_agent *agent, cJSON *req)
+{
+	const cJSON *e;
+
+	if (agent->max_tokens > 0) {
+		const char *key = "max_completion_tokens";
+
+		if (agent->llm->provider == CLM_PROVIDER_OLLAMA ||
+		    agent->llm->provider == CLM_PROVIDER_ANTHROPIC)
+			key = "max_tokens";
+		else if (agent->llm->provider == CLM_PROVIDER_OPENAI_RESPONSES)
+			key = "max_output_tokens";
+		cJSON_DeleteItemFromObjectCaseSensitive(req, key);
+		if (cJSON_AddNumberToObject(
+		        req, key, (double)agent->max_tokens) == NULL)
+			return -ENOMEM;
+	}
+	cJSON_ArrayForEach(e, agent->request_extra)
+	{
+		cJSON *dup;
+
+		if (cJSON_GetObjectItemCaseSensitive(req, e->string) != NULL)
+			continue;
+		dup = cJSON_Duplicate(e, true);
+		if (dup == NULL ||
+		    !cJSON_AddItemToObject(req, e->string, dup)) {
+			cJSON_Delete(dup);
+			return -ENOMEM;
+		}
+	}
+	return 0;
+}
+
 const char *
 clm_agent_get_effort(const struct clm_agent *agent)
 {
@@ -4269,7 +4331,7 @@ clm_agent_start_turn(struct clm_agent *agent)
 	/* build_request always takes ownership of messages/tools, translating
 	 * them into this provider's wire format -- see clm/provider.h. */
 	req = ops->build_request(agent->llm, messages, tools, agent->stream);
-	if (req == NULL) {
+	if (req == NULL || agent_apply_request_opts(agent, req) < 0) {
 		clm_agent_set_error(agent, "out of memory");
 		agent->state = CLM_STATE_ERROR;
 		if (agent->cb_on_state)

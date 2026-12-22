@@ -4359,6 +4359,71 @@ test_cancel_from_usage_cb(uv_loop_t *loop)
 		run_until_done(&st);
 		CHECK(st.turn_status == 0, "usage cancel: the next turn runs");
 
+/* max_tokens goes out under each provider's name, extra keys are added,
+ * and a key clm set keeps clm's value. */
+static void
+test_request_opts(uv_loop_t *loop)
+{
+	static const struct {
+		enum clm_provider provider;
+		const char *key;
+		const char *reply;
+	} cases[] = {
+	    {CLM_PROVIDER_OPENAI, "max_completion_tokens", NULL},
+	    {CLM_PROVIDER_OLLAMA, "max_tokens", NULL},
+	    {CLM_PROVIDER_OPENAI_RESPONSES, "max_output_tokens",
+	        "{\"id\":\"r1\",\"status\":\"completed\",\"output\":[{\"type\":"
+	        "\"message\",\"role\":\"assistant\",\"content\":[{\"type\":"
+	        "\"output_text\",\"text\":\"done\"}]}]}"},
+	    {CLM_PROVIDER_ANTHROPIC, "max_tokens",
+	        "{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\","
+	        "\"content\":[{\"type\":\"text\",\"text\":\"done\"}],"
+	        "\"stop_reason\":\"end_turn\"}"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		struct tstate st = {0};
+		struct canned_server *srv;
+		cJSON *body;
+
+		st.loop = loop;
+		st.provider = cases[i].provider;
+		srv = canned_start(loop);
+		CHECK(srv != NULL, "canned_start");
+		canned_reply(
+		    srv, cases[i].reply != NULL ? cases[i].reply : final_reply);
+		st.agent = make_agent(&st, canned_port(srv));
+		CHECK(clm_agent_set_max_tokens(st.agent, 77) == 0,
+		    "request opts: set max_tokens");
+		CHECK(
+		    clm_agent_set_request_extra(st.agent,
+		        "{\"temperature\":0.25,\"seed\":7,\"model\":\"x\"}") ==
+		        0,
+		    "request opts: set extra");
+		CHECK(clm_agent_set_request_extra(st.agent, "[1]") == -EINVAL,
+		    "request opts: an array is refused");
+		CHECK(clm_agent_submit(st.agent, "hi") == 0, "submit");
+		run_until_done(&st);
+
+		body = request_json(canned_last_request(srv));
+		CHECK(
+		    (int)cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(
+		        body, cases[i].key)) == 77,
+		    "request opts: max_tokens under the provider's name");
+		CHECK(
+		    (int)(cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(
+		              body, "temperature")) *
+		        100) == 25 &&
+		        (int)cJSON_GetNumberValue(
+		            cJSON_GetObjectItemCaseSensitive(body, "seed")) ==
+		            7,
+		    "request opts: extra keys are added");
+		CHECK(
+		    strcmp(cJSON_GetStringValue(
+		               cJSON_GetObjectItemCaseSensitive(body, "model")),
+		        "x") != 0,
+		    "request opts: clm's model stays");
+		cJSON_Delete(body);
 		teardown(&st, srv);
 	}
 }
@@ -6300,6 +6365,7 @@ test_agent_suite(void *arg)
 	test_anthropic_tool_call(&loop);
 	test_anthropic_empty_after_tool(&loop);
 	test_cancel_from_usage_cb(&loop);
+	test_request_opts(&loop);
 	test_notify_separate(&loop);
 	test_cancel_from_text_cb(&loop);
 	test_anthropic_stream(&loop);

@@ -63,6 +63,12 @@ agent by hand.
   - `model`, `api_key`, `system_prompt`, `effort`, `context_size`,
     `max_iterations`.
   - `stream`: default true.
+  - `max_tokens`: the most output tokens of each reply.
+  - `temperature`, `top_p`, `top_k`, `min_p`, `seed`: sampler settings,
+    sent as they are named. A server that does not know one may ignore
+    it or refuse the request.
+  - `request`: a table of more keys for each request body. A key that
+    clm sets itself keeps clm's value.
   - `audio`: whether the model takes audio. Unset, it comes from the
     config's `audio` key. Only with `true` is `read_audio` offered and
     audio sent.
@@ -104,8 +110,9 @@ agent by hand.
 - `clm.complete(opts)` runs one request with no agent loop, no tools and
   no history, for batch and structured-output jobs. `opts`: `prompt`
   (required), `model`/`url`/`provider`/`api_key`/`effort` (resolved from
-  config like `clm.agent`), `system`, `schema` and `stream` (default
-  false). Returns a table with `text` (or `json` when `schema` is set),
+  config like `clm.agent`), `system`, `schema`, `stream` (default
+  false), and the request options of `clm.agent` (`max_tokens`, the
+  sampler settings and `request`). Returns a table with `text` (or `json` when `schema` is set),
   `usage` and `stop_reason`, or nil and a message. Call it inside
   `clm.run`, so several can run at once with `clm.spawn`.
   `on_text(s)` and `on_reasoning(s)` get the reply as it streams; giving

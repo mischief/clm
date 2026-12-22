@@ -801,6 +801,61 @@ l_config(lua_State *L)
 	return 0;
 }
 
+/* The request options of the clm.agent table at index 1: max_tokens, the
+ * sampler fields, and a request table of more body keys. A named option
+ * wins over the same key in request. */
+static int
+set_request_opts(lua_State *L, struct clm_agent *agent)
+{
+	static const char *const named[] = {
+	    "temperature", "top_p", "top_k", "min_p", "seed"};
+	cJSON *extra = NULL;
+	char *s;
+	int r;
+
+	r = clm_agent_set_max_tokens(
+	    agent, (int64_t)opt_int(L, 1, "max_tokens", 0));
+	if (r < 0)
+		return r;
+	lua_getfield(L, 1, "request");
+	if (lua_istable(L, -1))
+		extra = clm_lua_to_cjson(L, -1);
+	else if (!lua_isnil(L, -1))
+		r = -EINVAL;
+	lua_pop(L, 1);
+	if (r < 0 || (extra != NULL && !cJSON_IsObject(extra))) {
+		cJSON_Delete(extra);
+		return -EINVAL;
+	}
+	for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
+		lua_getfield(L, 1, named[i]);
+		if (lua_isnumber(L, -1)) {
+			if (extra == NULL)
+				extra = cJSON_CreateObject();
+			cJSON_DeleteItemFromObjectCaseSensitive(
+			    extra, named[i]);
+			if (extra == NULL ||
+			    cJSON_AddNumberToObject(
+			        extra, named[i], lua_tonumber(L, -1)) == NULL)
+				r = -ENOMEM;
+		} else if (!lua_isnil(L, -1)) {
+			r = -EINVAL;
+		}
+		lua_pop(L, 1);
+	}
+	if (r < 0 || extra == NULL) {
+		cJSON_Delete(extra);
+		return r;
+	}
+	s = cJSON_PrintUnformatted(extra);
+	cJSON_Delete(extra);
+	if (s == NULL)
+		return -ENOMEM;
+	r = clm_agent_set_request_extra(agent, s);
+	free(s);
+	return r;
+}
+
 /* clm.agent{url=, model=, provider=, api_key=, system_prompt=, stream=,
  * effort=, compact_effort=, context_size=, max_iterations=, tools=, ...}.
  * With no url, the connection resolves from config.lua: model is a
@@ -931,6 +986,12 @@ l_agent(lua_State *L)
 	lua_getfield(L, 1, "cache_system");
 	clm_agent_set_cache_system(la->agent, lua_toboolean(L, -1));
 	lua_pop(L, 1);
+	r = set_request_opts(L, la->agent);
+	if (r < 0) {
+		agent_close(la);
+		return luaL_error(
+		    L, "clm.agent: request options: %s", strerror(-r));
+	}
 	(void)clm_agent_add_turn_hook(la->agent, turn_hook, la);
 	/* Learn what the model takes; the first turn waits for the answer. */
 	(void)clm_agent_check_connection(la->agent);
@@ -1709,6 +1770,9 @@ static const char complete_src[] =
     "    system_prompt = opts.system,\n"
     "    stream = opts.stream == true or streamed,\n"
     "    builtins = false, max_iterations = 1,\n"
+    "    max_tokens = opts.max_tokens, temperature = opts.temperature,\n"
+    "    top_p = opts.top_p, top_k = opts.top_k, min_p = opts.min_p,\n"
+    "    seed = opts.seed, request = opts.request,\n"
     "    on_usage = function(u) usage = u end,\n"
     "    on_text = streamed and watch(opts.on_text, true) or nil,\n"
     "    on_reasoning = opts.on_reasoning and watch(opts.on_reasoning) or "

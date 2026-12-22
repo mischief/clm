@@ -18,6 +18,8 @@ CLM\_AGENT(3) - Library Functions Manual
 **clm\_agent\_probe\_models**,
 **clm\_agent\_notify**,
 **clm\_agent\_set\_response\_schema**,
+**clm\_agent\_set\_max\_tokens**,
+**clm\_agent\_set\_request\_extra**,
 **clm\_agent\_set\_system\_prompt\_suffix**,
 **clm\_agent\_set\_compressor**,
 **clm\_agent\_take\_history\_edited**,
@@ -113,6 +115,12 @@ CLM\_AGENT(3) - Library Functions Manual
 
 *int*  
 **clm\_agent\_set\_response\_schema**(*struct clm\_agent \*agent*, *const char \*schema*);
+
+*int*  
+**clm\_agent\_set\_max\_tokens**(*struct clm\_agent \*agent*, *int64\_t max\_tokens*);
+
+*int*  
+**clm\_agent\_set\_request\_extra**(*struct clm\_agent \*agent*, *const char \*json*);
 
 *int*  
 **clm\_agent\_set\_system\_prompt\_suffix**(*struct clm\_agent \*agent*, *const char \*suffix*);
@@ -463,6 +471,29 @@ to OpenAI and as
 *output\_config.format*
 to Anthropic.
 
+**clm\_agent\_set\_max\_tokens**()
+limits the output tokens of each reply;
+0 restores the provider default.
+It is sent as
+*max\_completion\_tokens*
+for OpenAI chat completions,
+*max\_tokens*
+for Ollama and Anthropic, and
+*max\_output\_tokens*
+for the Responses API.
+
+**clm\_agent\_set\_request\_extra**()
+adds the keys of the JSON object
+*json*
+to the body of each turn request, for example sampler settings such as
+*temperature*
+or
+*seed*.
+A key that clm already set keeps clm's value.
+`NULL`
+clears it.
+Compaction requests do not get these keys.
+
 **clm\_agent\_set\_system\_prompt\_suffix**()
 replaces the host facts that
 *cfg-&gt;system\_prompt\_suffix*
@@ -792,6 +823,8 @@ the final reply of the model or
 **clm\_agent\_probe\_models**(),
 **clm\_agent\_notify**(),
 **clm\_agent\_set\_response\_schema**(),
+**clm\_agent\_set\_max\_tokens**(),
+**clm\_agent\_set\_request\_extra**(),
 **clm\_agent\_set\_system\_prompt\_suffix**(),
 the hook add and remove functions, and
 **clm\_tool\_gate\_respond**()

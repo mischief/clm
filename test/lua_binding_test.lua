@@ -43,6 +43,21 @@ do
     check(chunks == 2, "complete: no text after the stop")
     local again = clm.complete{ url = url, model = "mock", prompt = "hello" }
     check(again ~= nil and #again.text > 0, "complete: runs again after a stop")
+-- Request options: accepted, and a wrong type is an error.
+do
+    local o = agent{ stream = false, max_tokens = 64, temperature = 0.2,
+        top_p = 0.9, top_k = 40, min_p = 0.05, seed = 7,
+        request = { repeat_penalty = 1.1 } }
+    local reply, st = o:turn("hello")
+    check(st == 0 and #reply > 0, "request options: a turn runs")
+    o:close()
+    check(not pcall(agent, { temperature = "hot" }),
+        "request options: a string temperature is an error")
+    check(not pcall(agent, { request = "x" }),
+        "request options: a non-table request is an error")
+    local r = clm.complete{ url = url, model = "mock", prompt = "hello",
+        max_tokens = 64, seed = 7 }
+    check(r ~= nil and #r.text > 0, "request options: clm.complete takes them")
 end
 
 -- A Lua tool runs in a coroutine and may sleep.

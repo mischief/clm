@@ -19,6 +19,8 @@
 .Nm clm_agent_probe_models ,
 .Nm clm_agent_notify ,
 .Nm clm_agent_set_response_schema ,
+.Nm clm_agent_set_max_tokens ,
+.Nm clm_agent_set_request_extra ,
 .Nm clm_agent_set_system_prompt_suffix ,
 .Nm clm_agent_set_compressor ,
 .Nm clm_agent_take_history_edited ,
@@ -105,6 +107,10 @@
 .Fn clm_agent_notify "struct clm_agent *agent" "const char *text"
 .Ft int
 .Fn clm_agent_set_response_schema "struct clm_agent *agent" "const char *schema"
+.Ft int
+.Fn clm_agent_set_max_tokens "struct clm_agent *agent" "int64_t max_tokens"
+.Ft int
+.Fn clm_agent_set_request_extra "struct clm_agent *agent" "const char *json"
 .Ft int
 .Fn clm_agent_set_system_prompt_suffix "struct clm_agent *agent" "const char *suffix"
 .Ft void
@@ -445,6 +451,29 @@ to OpenAI and as
 .Va output_config.format
 to Anthropic.
 .Pp
+.Fn clm_agent_set_max_tokens
+limits the output tokens of each reply;
+0 restores the provider default.
+It is sent as
+.Va max_completion_tokens
+for OpenAI chat completions,
+.Va max_tokens
+for Ollama and Anthropic, and
+.Va max_output_tokens
+for the Responses API.
+.Pp
+.Fn clm_agent_set_request_extra
+adds the keys of the JSON object
+.Fa json
+to the body of each turn request, for example sampler settings such as
+.Va temperature
+or
+.Va seed .
+A key that clm already set keeps clm's value.
+.Dv NULL
+clears it.
+Compaction requests do not get these keys.
+.Pp
 .Fn clm_agent_set_system_prompt_suffix
 replaces the host facts that
 .Va cfg->system_prompt_suffix
@@ -767,6 +796,8 @@ the final reply of the model or
 .Fn clm_agent_probe_models ,
 .Fn clm_agent_notify ,
 .Fn clm_agent_set_response_schema ,
+.Fn clm_agent_set_max_tokens ,
+.Fn clm_agent_set_request_extra ,
 .Fn clm_agent_set_system_prompt_suffix ,
 the hook add and remove functions, and
 .Fn clm_tool_gate_respond

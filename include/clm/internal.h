@@ -110,6 +110,8 @@ struct clm_agent {
 	                           has already served */
 	struct clm_timer *compact_rl_timer; /* non-NULL while one is parked */
 	char *compact_effort; /* clm_agent_set_compact_effort, NULL = session */
+	int64_t max_tokens;   /* clm_agent_set_max_tokens, 0 = default */
+	struct cJSON *request_extra;  /* clm_agent_set_request_extra, or NULL */
 	bool compact_effort_changed;  /* this compaction overrode the effort */
 	bool compact_effort_fallback; /* already resent with the session effort
 	                               */

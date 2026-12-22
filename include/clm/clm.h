@@ -731,6 +731,24 @@ CLM_API int clm_agent_set_response_schema(
     struct clm_agent *agent, const char *schema);
 
 /*
+ * Limit the output tokens of each reply in a turn; 0 restores the provider
+ * default. Sent as max_completion_tokens (OpenAI chat completions),
+ * max_tokens (Ollama, Anthropic) or max_output_tokens (Responses). Returns
+ * 0 or -EINVAL.
+ */
+CLM_API int clm_agent_set_max_tokens(
+    struct clm_agent *agent, int64_t max_tokens);
+
+/*
+ * Add the keys of the JSON object `json` to the body of each turn request,
+ * for example {"temperature":0.2,"seed":7}. A key that clm already set in
+ * the body keeps clm's value. NULL clears it. Returns 0, -EINVAL (not a
+ * JSON object), or -ENOMEM.
+ */
+CLM_API int clm_agent_set_request_extra(
+    struct clm_agent *agent, const char *json);
+
+/*
  * Set the effort of compaction requests. NULL or "session", the default,
  * keeps the session effort. Returns 0, -EINVAL, or -ENOMEM.
  */
