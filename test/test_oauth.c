@@ -29,7 +29,7 @@ static void
 fake_reset(void)
 {
 	pthread_mutex_lock(&fake_mtx);
-	strcpy(fake_srv_refresh, "S0");
+	(void)snprintf(fake_srv_refresh, sizeof(fake_srv_refresh), "S0");
 	fake_refresh_count = 0;
 	fake_invalid_grant = 0;
 	fake_reject_all = 0;
@@ -49,7 +49,6 @@ fake_http_post(const char *url, const char *body, int *code, char **resp)
 	cJSON *obj = cJSON_Parse(body);
 	cJSON *gt, *rtobj;
 	const char *gt_s, *rt_s;
-	char nbuf[16];
 	(void)url;
 
 	pthread_mutex_lock(&fake_mtx);
@@ -64,10 +63,9 @@ fake_http_post(const char *url, const char *body, int *code, char **resp)
 			cJSON *scope_arr;
 
 			fake_refresh_count++;
-			(void)snprintf(
-			    nbuf, sizeof(nbuf), "%d", fake_refresh_count);
-			strcpy(fake_srv_refresh, "S");
-			strcat(fake_srv_refresh, nbuf);
+			(void)snprintf(fake_srv_refresh,
+			    sizeof(fake_srv_refresh), "S%d",
+			    fake_refresh_count);
 			cJSON_AddStringToObject(resp_o, "access_token", "AT");
 			cJSON_AddStringToObject(
 			    resp_o, "refresh_token", fake_srv_refresh);
@@ -477,6 +475,53 @@ check_exchange_and_save(void)
 	free(path);
 }
 
+/* scopes_join: strings joined by single spaces, other entries skipped. */
+static void
+check_scopes_join(void)
+{
+	static const struct {
+		const char *json;
+		const char *want; /* NULL: no result */
+	} cases[] = {
+	    {"[]", NULL},
+	    {"[1, true]", NULL},
+	    {"{\"a\":\"b\"}", NULL},
+	    {"[\"user:inference\"]", "user:inference"},
+	    {"[\"a\", 2, \"bc\", null, \"\", \"d\"]", "a bc  d"},
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		cJSON *j = cJSON_Parse(cases[i].json);
+		char *got = scopes_join(j);
+
+		check(cases[i].want == NULL
+		        ? got == NULL
+		        : got != NULL && strcmp(got, cases[i].want) == 0,
+		    "scopes_join joins the string entries");
+		free(got);
+		cJSON_Delete(j);
+	}
+	check(scopes_join(NULL) == NULL, "scopes_join takes NULL");
+}
+
+/* strecpy stops at the end pointer, terminates, and chains. */
+static void
+check_strecpy(void)
+{
+	char buf[8];
+	char *e = buf + sizeof(buf);
+	char *p;
+
+	p = strecpy(buf, e, "abc");
+	p = strecpy(p, e, "de");
+	check(p == buf + 5 && strcmp(buf, "abcde") == 0, "strecpy chains");
+	p = strecpy(p, e, "fghij");
+	check(p == e - 1 && strcmp(buf, "abcdefg") == 0,
+	    "strecpy stops at the end and terminates");
+	check(strecpy(p, e, "x") == e - 1 && strcmp(buf, "abcdefg") == 0,
+	    "strecpy at the end copies nothing");
+}
+
 /* The Anthropic error shape: {"error":{"type","message"}}. */
 static void
 check_error_object(void)
@@ -596,6 +641,8 @@ main(void)
 	check_http_post_json();
 	oauth_http_post = fake_http_post;
 	check_exchange_and_save();
+	check_scopes_join();
+	check_strecpy();
 	check_error_object();
 	check_expand();
 	check_sha256();

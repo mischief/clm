@@ -391,12 +391,28 @@ read_all(const char *path)
 	return all;
 }
 
+/*
+ * Copy src to dst, stopping before e, the end of the buffer. The result is
+ * always terminated. Returns the terminator, so calls chain; on truncation
+ * that is e - 1. As Plan 9's strecpy, but a full buffer copies nothing.
+ */
+static char *
+strecpy(char *dst, char *e, const char *src)
+{
+	if (dst >= e)
+		return dst;
+	while (dst < e - 1 && *src != '\0')
+		*dst++ = *src++;
+	*dst = '\0';
+	return dst;
+}
+
 static char *
 scopes_join(const cJSON *arr)
 {
 	const cJSON *it;
 	size_t total = 0, n = 0;
-	char *out;
+	char *out, *p, *e;
 
 	if (arr == NULL || !cJSON_IsArray(arr))
 		return NULL;
@@ -408,16 +424,18 @@ scopes_join(const cJSON *arr)
 	}
 	if (n == 0)
 		return NULL;
-	out = malloc(total + 1);
+	out = malloc(total);
 	if (out == NULL)
 		return NULL;
-	out[0] = '\0';
+	p = out;
+	e = out + total;
+	*p = '\0';
 	n = 0;
 	for (it = arr->child; it != NULL; it = it->next) {
 		if (cJSON_IsString(it)) {
 			if (n++ > 0)
-				strcat(out, " ");
-			strcat(out, it->valuestring);
+				p = strecpy(p, e, " ");
+			p = strecpy(p, e, it->valuestring);
 		}
 	}
 	return out;
