@@ -12,8 +12,9 @@
 #include <pthread.h>
 #include <unistd.h>
 
-#include "../libclmfront/oauth.c"
+#include "fileio.h"
 #include "tmpdir.h"
+#include "../libclmfront/oauth.c"
 
 static int fails;
 
@@ -138,10 +139,10 @@ check_sha256(void)
 	for (i = 0; i < CLM_SHA256_DIGEST; i++)
 		o += (size_t)snprintf(got + o, sizeof(got) - o, "%02x", d[i]);
 	if (strcmp(got, want) != 0) {
-		printf("  FAIL sha256(abc): %s\n", got);
+		clm_dprintf(STDOUT_FILENO, "  FAIL sha256(abc): %s\n", got);
 		fails++;
 	} else {
-		printf("  ok sha256(abc)\n");
+		clm_dprintf(STDOUT_FILENO, "  ok sha256(abc)\n");
 	}
 }
 
@@ -152,10 +153,10 @@ check_b64url(void)
 
 	b64url_encode((const unsigned char *)"any carnal pleasure.", 20, b);
 	if (strcmp(b, "YW55IGNhcm5hbCBwbGVhc3VyZS4") != 0) {
-		printf("  FAIL b64url: %s\n", b);
+		clm_dprintf(STDOUT_FILENO, "  FAIL b64url: %s\n", b);
 		fails++;
 	} else {
-		printf("  ok b64url\n");
+		clm_dprintf(STDOUT_FILENO, "  ok b64url\n");
 	}
 }
 
@@ -168,23 +169,26 @@ check_pkce(void)
 	size_t i;
 
 	if (clm_oauth_pkce(v, sizeof(v), c, sizeof(c)) != 0) {
-		printf("  FAIL pkce generation\n");
+		clm_dprintf(STDOUT_FILENO, "  FAIL pkce generation\n");
 		fails++;
 		return;
 	}
 	if (strlen(v) != 86) {
-		printf("  FAIL verifier len %zu\n", strlen(v));
+		clm_dprintf(
+		    STDOUT_FILENO, "  FAIL verifier len %zu\n", strlen(v));
 		fails++;
 	}
 	if (strlen(c) != 43) {
-		printf("  FAIL challenge len %zu\n", strlen(c));
+		clm_dprintf(
+		    STDOUT_FILENO, "  FAIL challenge len %zu\n", strlen(c));
 		fails++;
 	}
 	for (i = 0; i < strlen(v); i++) {
 		char ch = v[i];
 		if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
 		        (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) {
-			printf("  FAIL verifier charset at %zu\n", i);
+			clm_dprintf(STDOUT_FILENO,
+			    "  FAIL verifier charset at %zu\n", i);
 			fails++;
 			break;
 		}
@@ -194,10 +198,11 @@ check_pkce(void)
 	clm_sha256_final(&sh, d);
 	b64url_encode(d, CLM_SHA256_DIGEST, c2);
 	if (strcmp(c, c2) != 0) {
-		printf("  FAIL challenge != b64url(sha256(verifier))\n");
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL challenge != b64url(sha256(verifier))\n");
 		fails++;
 	} else {
-		printf("  ok pkce\n");
+		clm_dprintf(STDOUT_FILENO, "  ok pkce\n");
 	}
 }
 
@@ -259,15 +264,18 @@ check_resolve_fresh(void)
 	fake_reject_all = 1; /* any refresh attempt must fail */
 	rc = clm_oauth_resolve(path, NULL, &tok, &err);
 	if (!(rc == 0 && tok != NULL && strcmp(tok, "AT0") == 0)) {
-		printf("  FAIL resolve uses fresh access without network "
-		       "(rc=%d err=%s)\n",
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL resolve uses fresh access without network "
+		    "(rc=%d err=%s)\n",
 		    rc, err ? err : "?");
 		fails++;
 	} else {
-		printf("  ok resolve uses fresh access without network\n");
+		clm_dprintf(STDOUT_FILENO,
+		    "  ok resolve uses fresh access without network\n");
 	}
 	if (fake_refresh_count != 0) {
-		printf("  FAIL resolve refreshed a fresh token\n");
+		clm_dprintf(
+		    STDOUT_FILENO, "  FAIL resolve refreshed a fresh token\n");
 		fails++;
 	}
 	free(tok);
@@ -291,20 +299,22 @@ check_resolve_expired_refreshes(void)
 	write_store(path, "AT0", fake_curr_refresh(), -3600); /* expired */
 	rc = clm_oauth_resolve(path, NULL, &tok, &err);
 	if (!(rc == 0 && tok != NULL && strcmp(tok, "AT0") != 0)) {
-		printf(
+		clm_dprintf(STDOUT_FILENO,
 		    "  FAIL expired access triggers refresh (rc=%d err=%s)\n",
 		    rc, err ? err : "?");
 		fails++;
 	} else {
-		printf("  ok expired access triggers refresh\n");
+		clm_dprintf(
+		    STDOUT_FILENO, "  ok expired access triggers refresh\n");
 	}
 	if (fake_refresh_count != 1) {
-		printf(
+		clm_dprintf(STDOUT_FILENO,
 		    "  FAIL expected 1 refresh, saw %d\n", fake_refresh_count);
 		fails++;
 	}
 	if (strcmp(fake_curr_refresh(), "S1") != 0) {
-		printf("  FAIL server refresh token advanced to S1\n");
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL server refresh token advanced to S1\n");
 		fails++;
 	}
 	/* Store must now hold the refreshed access token and rotated refresh.
@@ -317,11 +327,12 @@ check_resolve_expired_refreshes(void)
 		    strcmp(st.access_token, "AT") != 0 ||
 		    st.refresh_token == NULL ||
 		    strcmp(st.refresh_token, "S1") != 0) {
-			printf(
+			clm_dprintf(STDOUT_FILENO,
 			    "  FAIL store holds rotated pair after refresh\n");
 			fails++;
 		} else {
-			printf("  ok store holds rotated pair after refresh\n");
+			clm_dprintf(STDOUT_FILENO,
+			    "  ok store holds rotated pair after refresh\n");
 		}
 		clm_oauth_store_free(&st);
 	}
@@ -347,19 +358,22 @@ check_resolve_revoked_errors(void)
 	fake_reject_all = 1;
 	rc = clm_oauth_resolve(path, NULL, &tok, &err);
 	if (rc == 0) {
-		printf("  FAIL revoked refresh should fail\n");
+		clm_dprintf(
+		    STDOUT_FILENO, "  FAIL revoked refresh should fail\n");
 		fails++;
 	} else if (err == NULL || strstr(err, "re-authorize") == NULL ||
 	    strstr(err, "invalid_grant (token rotated)") == NULL) {
-		printf(
+		clm_dprintf(STDOUT_FILENO,
 		    "  FAIL revoked refresh error mentions re-authorize: %s\n",
 		    err ? err : "(null)");
 		fails++;
 	} else {
-		printf("  ok revoked refresh reports re-authorize\n");
+		clm_dprintf(STDOUT_FILENO,
+		    "  ok revoked refresh reports re-authorize\n");
 	}
 	if (fake_invalid_grant != 1) {
-		printf("  FAIL revoked refresh is tried once, saw %d\n",
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL revoked refresh is tried once, saw %d\n",
 		    fake_invalid_grant);
 		fails++;
 	}
@@ -412,17 +426,19 @@ check_concurrent_resolve(void)
 
 	ok = a.rc == 0 && b.rc == 0 && a.tok != NULL && b.tok != NULL;
 	if (!ok) {
-		printf("  FAIL concurrent resolves both succeed (a=%d b=%d)\n",
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL concurrent resolves both succeed (a=%d b=%d)\n",
 		    a.rc, b.rc);
 		fails++;
 	}
 	if (fake_refresh_count != 1) {
-		printf("  FAIL concurrent resolves did exactly 1 refresh, saw "
-		       "%d\n",
+		clm_dprintf(STDOUT_FILENO,
+		    "  FAIL concurrent resolves did exactly 1 refresh, saw "
+		    "%d\n",
 		    fake_refresh_count);
 		fails++;
 	} else {
-		printf(
+		clm_dprintf(STDOUT_FILENO,
 		    "  ok concurrent resolves: 1 refresh, both got tokens\n");
 	}
 	free(a.tok);
@@ -434,7 +450,7 @@ check_concurrent_resolve(void)
 static void
 check(int ok, const char *what)
 {
-	printf("  %s %s\n", ok ? "ok" : "FAIL", what);
+	clm_dprintf(STDOUT_FILENO, "  %s %s\n", ok ? "ok" : "FAIL", what);
 	if (!ok)
 		fails++;
 }
@@ -591,7 +607,8 @@ one_shot_serve(void *arg)
 			break;
 	}
 	if (write(fd, reply, sizeof(reply) - 1) < 0)
-		perror("one_shot write");
+		clm_dprintf(
+		    STDERR_FILENO, "one_shot write: %s\n", strerror(errno));
 	close(fd);
 	return NULL;
 }
@@ -653,9 +670,10 @@ main(void)
 	check_resolve_revoked_errors();
 	check_concurrent_resolve();
 	if (fails != 0) {
-		printf("oauth: %d check(s) failed\n", fails);
+		clm_dprintf(
+		    STDOUT_FILENO, "oauth: %d check(s) failed\n", fails);
 		return 1;
 	}
-	printf("oauth: all checks passed\n");
+	clm_dprintf(STDOUT_FILENO, "oauth: all checks passed\n");
 	return 0;
 }

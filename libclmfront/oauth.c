@@ -17,6 +17,7 @@
 #include "clm/cleanup.h"
 #include "oauth.h"
 #include "libclm/sha256_internal.h"
+#include "banned.h"
 /* base64url (RFC 4648 §5, unpadded)                                  */
 /* ------------------------------------------------------------------ */
 
