@@ -331,6 +331,9 @@ script_tool_call(struct conn *c, const char *text)
 		memcpy(cmd, "true #", 6); /* a comment: runs, prints nothing */
 		memcpy(cmd + sizeof(cmd) - 4, "END", 4);
 		cJSON_AddStringToObject(args, "command", cmd);
+	} else if (has_ci(text, "sleeptest")) {
+		/* Long enough to type while the call runs. */
+		cJSON_AddStringToObject(args, "command", "sleep 1");
 	} else if (has_ci(text, "multilinetest")) {
 		cJSON_AddStringToObject(
 		    args, "command", "printf one\ncat /tmp/x\ndoas true");
@@ -455,7 +458,7 @@ wants_tool(const cJSON *msgs)
 {
 	static const char *const words[] = {"shelltest", "multilinetest",
 	    "manytest", "escapetest", "edittest", "readtest", "longtest",
-	    "imagetest"};
+	    "sleeptest", "imagetest"};
 	const cJSON *m;
 	const char *last = NULL;
 	int i = 0;

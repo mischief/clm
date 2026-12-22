@@ -658,8 +658,11 @@ clm_agent_free(struct clm_agent *agent)
 	 * drop queued input that would start a new turn.
 	 */
 	agent_mute_callbacks(agent);
-	free(agent->pending_notify);
+	for (size_t i = 0; i < agent->npending_notify; i++)
+		free(agent->pending_notify[i]);
+	free((void *)agent->pending_notify);
 	agent->pending_notify = NULL;
+	agent->npending_notify = 0;
 	free(agent->batch_reasoning);
 	agent->batch_reasoning = NULL;
 	free(agent->batch_reasoning_items);
@@ -1000,28 +1003,55 @@ clm_agent_submit(struct clm_agent *agent, const char *prompt)
 	return 0;
 }
 
+/* Take the oldest text clm_agent_notify() queued. NULL when none is. */
+static char *
+pending_notify_pop(struct clm_agent *agent)
+{
+	char *text;
+
+	if (agent->npending_notify == 0)
+		return NULL;
+	text = agent->pending_notify[0];
+	agent->npending_notify--;
+	memmove((void *)agent->pending_notify,
+	    (void *)(agent->pending_notify + 1),
+	    agent->npending_notify * sizeof(*agent->pending_notify));
+	return text;
+}
+
+/* Move the newest queued text to the front of the queue. */
+static void
+pending_notify_to_front(struct clm_agent *agent)
+{
+	size_t n = agent->npending_notify;
+	char *last;
+
+	if (n < 2)
+		return;
+	last = agent->pending_notify[n - 1];
+	memmove((void *)(agent->pending_notify + 1),
+	    (void *)agent->pending_notify,
+	    (n - 1) * sizeof(*agent->pending_notify));
+	agent->pending_notify[0] = last;
+}
+
 /*
- * Fire cb_on_turn_done for the turn that just landed, then submit any text
- * queued by clm_agent_notify() too late for agent_flush_pending_notify() to
- * fold into the turn itself. Every call site that ends a real turn (as opposed
- * to the mid-chain compact resume path, which deliberately does not fire
- * cb_on_turn_done at all) routes through here so a background notification
- * queued mid-turn is never dropped and never jumps ahead of the turn already in
- * progress.
- *
- * Safe to call clm_agent_submit() from here: every call site reaches this
- * function only after agent->state has already been set to CLM_STATE_COMPLETE
- * or CLM_STATE_ERROR (never THINKING/CALLING_TOOL), which is exactly the
- * condition clm_agent_submit requires to accept a new prompt.
+ * Fire cb_on_turn_done for the turn that just landed, then start a turn for
+ * text that clm_agent_notify() queued too late for
+ * agent_flush_pending_notify(). Every call site that ends a real turn routes
+ * through here, so queued text is never dropped. The first text starts the
+ * turn and the turn's first LLM call flushes the rest. Each call site sets
+ * the state to COMPLETE or ERROR first, so clm_agent_submit() accepts it.
  */
 static void
 agent_turn_done(struct clm_agent *agent, int status)
 {
-	autofree char *notify = agent->pending_notify;
 	autofree char *text = NULL;
+	/* Taken first: with nothing queued, the agent is not touched after
+	 * cb_on_turn_done, which may free it. */
+	autofree char *notify = pending_notify_pop(agent);
 	struct clm_turn_info info = {.event = CLM_TURN_END, .status = status};
 
-	agent->pending_notify = NULL;
 	if (status == 0 && agent->n_turn_hooks > 0)
 		text = final_assistant_text(agent);
 	info.text = text;
@@ -1030,8 +1060,11 @@ agent_turn_done(struct clm_agent *agent, int status)
 	if (agent->cb_on_turn_done)
 		agent->cb_on_turn_done(status, agent->cb_user);
 
-	if (notify != NULL)
-		(void)clm_agent_submit(agent, notify);
+	/* If the callback started a turn, put the text back in front. That
+	 * turn's next call flushes it. */
+	if (notify != NULL && clm_agent_submit(agent, notify) == -EBUSY &&
+	    clm_agent_notify(agent, notify) == 0)
+		pending_notify_to_front(agent);
 }
 
 int
@@ -1041,23 +1074,19 @@ clm_agent_notify(struct clm_agent *agent, const char *text)
 	ASSERT_RETURN(text != NULL, -EINVAL);
 
 	if (agent_busy(agent)) {
-		char *joined = NULL;
+		char *dup = strdup(text);
+		char **p;
 
-		if (agent->pending_notify == NULL) {
-			joined = strdup(text);
-		} else {
-			size_t jlen =
-			    strlen(agent->pending_notify) + strlen(text) + 10;
-			joined = malloc(jlen);
-			if (joined == NULL)
-				return -ENOMEM;
-			snprintf(joined, jlen, "%s\n\n%s",
-			    agent->pending_notify, text);
-		}
-		if (joined == NULL)
+		if (dup == NULL)
 			return -ENOMEM;
-		free(agent->pending_notify);
-		agent->pending_notify = joined;
+		p = reallocarray(agent->pending_notify,
+		    agent->npending_notify + 1, sizeof(*p));
+		if (p == NULL) {
+			free(dup);
+			return -ENOMEM;
+		}
+		agent->pending_notify = p;
+		p[agent->npending_notify++] = dup;
 		return 0;
 	}
 
@@ -3937,23 +3966,23 @@ llm_dispatch(struct clm_agent *agent, struct clm_async_turn *turn)
 }
 
 /*
- * Move any text queued by clm_agent_notify() into history as a user message.
- * Called at the top of every LLM call, so a message that arrives while a
- * tool chain runs reaches the model on the next round trip of the same turn
- * instead of waiting for the whole turn to land.
+ * Move each text queued by clm_agent_notify() into history as its own user
+ * message. Called at the top of every LLM call, so a message that arrives
+ * while a tool chain runs reaches the model on the next round trip.
  */
 static void
 agent_flush_pending_notify(struct clm_agent *agent)
 {
-	autofree char *notify = agent->pending_notify;
-	struct clm_message *m;
+	char *notify;
 
-	if (notify == NULL)
-		return;
-	agent->pending_notify = NULL;
-	m = clm_history_add_user(&agent->history, notify, agent->compressor);
-	if (m != NULL)
-		clm_agent_emit_message(agent, m);
+	while ((notify = pending_notify_pop(agent)) != NULL) {
+		struct clm_message *m = clm_history_add_user(
+		    &agent->history, notify, agent->compressor);
+
+		free(notify);
+		if (m != NULL)
+			clm_agent_emit_message(agent, m);
+	}
 }
 
 /* One image upload in flight. url is the data URL it sends. */

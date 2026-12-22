@@ -4152,6 +4152,94 @@ notify_hello(struct clm_tool_invocation *inv, void *user)
 	clm_tool_complete(inv, "hello");
 }
 
+/* Queue two messages while the tool runs. */
+static void
+notify_two(struct clm_tool_invocation *inv, void *user)
+{
+	(void)clm_agent_notify(user, "one");
+	(void)clm_agent_notify(user, "two");
+	clm_tool_complete(inv, "hello");
+}
+
+/* True if the request's last two messages are user messages "a" and "b". */
+static bool
+ends_with_users(const char *req, const char *a, const char *b)
+{
+	cJSON *body = request_json(req);
+	cJSON *msgs = cJSON_GetObjectItemCaseSensitive(body, "messages");
+	int n = cJSON_GetArraySize(msgs);
+	const char *want[2] = {a, b};
+	bool ok = n >= 2;
+
+	for (int i = 0; ok && i < 2; i++) {
+		cJSON *m = cJSON_GetArrayItem(msgs, n - 2 + i);
+
+		ok = strcmp(cJSON_GetStringValue(
+		                cJSON_GetObjectItemCaseSensitive(m, "role")),
+		         "user") == 0 &&
+		    strcmp(cJSON_GetStringValue(
+		               cJSON_GetObjectItemCaseSensitive(m, "content")),
+		        want[i]) == 0;
+	}
+	cJSON_Delete(body);
+	return ok;
+}
+
+/* Each queued message is a user message of its own, both mid-turn and when
+ * the turn ends first; the late ones start only one follow-up turn. */
+static void
+test_notify_separate(uv_loop_t *loop)
+{
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+	static const char done[] =
+	    "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,"
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}";
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply(srv,
+	    "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"index\":0,"
+	    "\"message\":{\"role\":\"assistant\",\"content\":\"\","
+	    "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\","
+	    "\"function\":{\"name\":\"notify_two\",\"arguments\":\"{}\"}"
+	    "}]}}]}");
+	canned_reply(srv, done);
+	canned_reply(srv, done);
+	canned_reply(srv, done);
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "notify_two";
+	def.description = "notify twice";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = notify_two;
+	def.user = st.agent;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	CHECK(canned_request_count(srv) == 2, "mid-turn: two requests");
+	CHECK(ends_with_users(canned_last_request(srv), "one", "two"),
+	    "mid-turn: each message is a user message of its own");
+
+	/* Queued while the last request is out: the turn lands first. */
+	st.turn_done = 0;
+	CHECK(clm_agent_submit(st.agent, "again") == 0, "submit again");
+	CHECK(clm_agent_notify(st.agent, "three") == 0, "notify three");
+	CHECK(clm_agent_notify(st.agent, "four") == 0, "notify four");
+	run_until_done(&st);
+	st.turn_done = 0;
+	if (clm_agent_get_state(st.agent) == CLM_STATE_THINKING)
+		run_until_done(&st);
+	CHECK(canned_request_count(srv) == 4, "turn end: one follow-up turn");
+	CHECK(ends_with_users(canned_last_request(srv), "three", "four"),
+	    "turn end: each message is a user message of its own");
+
+	teardown(&st, srv);
+}
+
 /* (g3e) Anthropic: a message queued during a tool rides after the
  * tool_result blocks, and an empty reply leaves an assistant turn in history so
  * the next prompt is a turn of its own. */
@@ -6089,6 +6177,7 @@ test_agent_suite(void *arg)
 	test_anthropic_oauth_reply(&loop);
 	test_anthropic_tool_call(&loop);
 	test_anthropic_empty_after_tool(&loop);
+	test_notify_separate(&loop);
 	test_anthropic_stream(&loop);
 	test_recover_after_error(&loop);
 	test_set_provider_after_error(&loop);

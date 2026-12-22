@@ -445,7 +445,8 @@ During a turn,
 *text*
 goes into the history as a user message before the turn's next request,
 or starts a new turn if the turn ends first.
-Notifications that arrive together are joined into one message.
+Each notification is a message of its own.
+Notifications that wait for the turn to end start only one new turn.
 
 **clm\_agent\_set\_response\_schema**()
 holds every reply to the JSON Schema

@@ -1491,6 +1491,34 @@ tests.auto_no_hook = function(url)
 	    "auto_no_hook: a one-shot run warns that no hook is loaded")
 end
 
+tests.queue_two = function(url)
+	-- Two lines typed while a tool runs show once each as user text,
+	-- never again as an event.
+	local t = driver.new(BIN, url, { rows = 30, cols = 90,
+	    args = { "--auto" } })
+
+	t:wait_for("online", 8)
+	t:send("sleeptest please\r")
+	must(t:wait_for("sleep 1", 10), "queue_two: the call starts")
+	t:send("alpha line\r")
+	t:send("beta line\r")
+	wait_until(function()
+		return count(session_logs(), '"role":"assistant"') >= 2
+	end, 15, t)
+	wait_idle(t, 5)
+	local txt = t:text()
+	check(count(txt, "alpha line") == 1,
+	    "queue_two: the first line shows once")
+	check(count(txt, "beta line") == 1,
+	    "queue_two: the second line shows once")
+	check(not has(txt, "event>"), "queue_two: no event line")
+	local logged = session_logs()
+	check(has(logged, '"content":"alpha line"') and
+	    has(logged, '"content":"beta line"'),
+	    "queue_two: each line is a message of its own")
+	t:close()
+end
+
 tests.mcp_spawn_fail = function(url)
 	-- A stdio MCP server whose command does not exist: uv_spawn fails
 	-- after libuv has already put the client's pipe and process handles
@@ -1902,7 +1930,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
 	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error",
-	"auto_no_hook" }
+	"auto_no_hook", "queue_two" }
 
 local selected = {}
 for i = 1, #arg do

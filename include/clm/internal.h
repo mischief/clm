@@ -154,16 +154,13 @@ struct clm_agent {
 	 * else holds it while it waits. */
 	struct clm_async_turn *rl_parked_turn;
 
-	/* Text queued by clm_agent_notify() while a turn was in flight. Goes
-	 * into history as a user message at the next LLM call of that turn
-	 * (agent_flush_pending_notify() in agent.c); if the turn lands first,
-	 * agent_turn_done() submits it as a fresh turn. NULL when nothing is
-	 * queued. Multiple
-	 * notifications arriving before the agent goes idle are coalesced into
-	 * one string (blank-line separated) rather than queued as separate
-	 * turns, so a burst of background completions produces one follow-up
-	 * turn instead of a cascade of them. */
-	char *pending_notify;
+	/* Texts queued by clm_agent_notify() while a turn was in flight, in
+	 * order. Each goes into history as its own user message at the next
+	 * LLM call (agent_flush_pending_notify()). If the turn lands first,
+	 * agent_turn_done() submits the first; the next call flushes the rest
+	 * into that same turn. */
+	char **pending_notify;
+	size_t npending_notify;
 
 	/* Optional history-content compressor (NULL = store/serialize plain,
 	 * the default). See clm_agent_set_compressor. */

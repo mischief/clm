@@ -548,11 +548,10 @@ CLM_API int clm_agent_submit(struct clm_agent *agent, const char *prompt);
  * flight (CLM_STATE_THINKING/CLM_STATE_CALLING_TOOL), text is queued and
  * goes into history as a user message at the next LLM call of that same
  * turn -- so a tool chain sees it on its next round trip, not after the
- * whole turn ends. Text still queued when the turn lands (nothing left to
- * flush it) starts a follow-up turn instead. Multiple notifications arriving
- * before either point are coalesced (blank-line separated), not one turn
- * each, so a burst of background completions does not cascade into a burst
- * of turns.
+ * whole turn ends. Each queued text becomes its own user message. Text still
+ * queued when the turn lands starts one follow-up turn that holds all of it,
+ * so a burst of background completions does not cascade into a burst of
+ * turns.
  * Returns 0 on success (submitted or queued), negative errno on failure
  * (e.g. -ENOMEM; the notification is dropped in that case).
  */

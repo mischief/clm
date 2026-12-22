@@ -2984,9 +2984,8 @@ enqueue_steering(struct ui *u, const char *prompt, const char *prefix)
 
 static void drain_steering_one(struct ui *u);
 
-/* Hand every queued message to the agent at once: notify() coalesces what
- * it cannot start right away, so a burst lands as one injection instead of
- * one per decision point. */
+/* Hand every queued message to the agent at once, so a burst lands at one
+ * decision point. Each one stays a message of its own. */
 static void
 drain_steering_queue(struct ui *u)
 {
