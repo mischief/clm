@@ -108,6 +108,9 @@ agent by hand.
   false). Returns a table with `text` (or `json` when `schema` is set),
   `usage` and `stop_reason`, or nil and a message. Call it inside
   `clm.run`, so several can run at once with `clm.spawn`.
+  `on_text(s)` and `on_reasoning(s)` get the reply as it streams; giving
+  one turns streaming on. When one returns `false`, the request stops,
+  and the result has the text so far and `stop_reason` `"cancelled"`.
 
 ## Agent
 

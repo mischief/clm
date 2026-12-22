@@ -27,6 +27,24 @@ check(a:state() == "complete", "state after a turn")
 check(a:clear() and #a:history() == 1, "clear leaves only the system prompt")
 a:close()
 
+-- clm.complete streams to on_text, and false from it stops the reply.
+do
+    local chunks, all = 0, {}
+    local full = clm.complete{ url = url, model = "mock", prompt = "hello",
+        on_text = function(s) all[#all + 1] = s end }
+    check(full ~= nil and full.text == table.concat(all) and #all > 1,
+        "complete: on_text gets the streamed reply")
+    local r = clm.complete{ url = url, model = "mock", prompt = "hello",
+        on_text = function() chunks = chunks + 1; if chunks == 2 then return false end end }
+    check(r ~= nil and r.stop_reason == "cancelled",
+        "complete: false from on_text stops the reply")
+    check(r ~= nil and #r.text > 0 and #r.text < #full.text,
+        "complete: a stopped reply returns its text so far")
+    check(chunks == 2, "complete: no text after the stop")
+    local again = clm.complete{ url = url, model = "mock", prompt = "hello" }
+    check(again ~= nil and #again.text > 0, "complete: runs again after a stop")
+end
+
 -- A Lua tool runs in a coroutine and may sleep.
 local results = {}
 local t = agent{
