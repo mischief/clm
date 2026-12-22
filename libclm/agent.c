@@ -1053,7 +1053,7 @@ agent_turn_done(struct clm_agent *agent, int status)
 	struct clm_turn_info info = {.event = CLM_TURN_END, .status = status};
 
 	agent->finishing = false;
-	if (status == 0 && agent->n_turn_hooks > 0)
+	if ((status == 0 || status == -E2BIG) && agent->n_turn_hooks > 0)
 		text = final_assistant_text(agent);
 	info.text = text;
 	run_turn_hooks(agent, &info);
@@ -4377,8 +4377,8 @@ clm_agent_tools_done(struct clm_agent *agent, int status)
 
 	if (agent->max_iterations > 0 &&
 	    ++agent->iteration >= agent->max_iterations) {
-		clm_agent_set_error(agent, "max iterations reached");
-		agent->state = CLM_STATE_ERROR;
+		/* The caller set the limit: the turn ends, but not in error. */
+		agent->state = CLM_STATE_COMPLETE;
 		if (agent->cb_on_state)
 			agent->cb_on_state(agent->state, agent->cb_user);
 		agent_turn_done(agent, -E2BIG);

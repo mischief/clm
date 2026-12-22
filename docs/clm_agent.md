@@ -842,6 +842,17 @@ as the turn's status, not returned directly by
 **clm\_agent\_cancel**()
 itself.
 
+\[`E2BIG`]
+
+The turn reached
+*max\_iterations*.
+This is reported to
+*on\_turn\_done*
+as the turn's status.
+It is not an error: the agent state is
+`CLM_STATE_COMPLETE`,
+and turn hooks get the last assistant text.
+
 \[`ENOENT`]
 
 A remove function found no hook with that pair.

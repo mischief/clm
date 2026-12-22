@@ -450,9 +450,11 @@ push_result(struct lagent *la)
 			lua_pushnil(mainL);
 			lua_pushstring(mainL, "clm: reply was not valid JSON");
 		}
-	} else if (la->status == 0) {
+	} else if (la->status == 0 || la->status == -E2BIG) {
+		/* -E2BIG: max_iterations ended the turn; text is the last
+		 * assistant text. */
 		lua_pushstring(mainL, la->text != NULL ? la->text : "");
-		lua_pushinteger(mainL, 0);
+		lua_pushinteger(mainL, la->status);
 	} else {
 		const char *e = clm_agent_get_last_error(la->agent);
 

@@ -316,7 +316,7 @@ struct clm_cfg {
 	 * or wire logic -- purely so a frontend (the TUI status bar) can show
 	 * which provider is active without re-deriving it from lcfg itself. */
 	const char *provider_name;
-	size_t max_iterations;
+	size_t max_iterations;     /* model requests per turn; 0 = no limit */
 	bool stream;               /* request streamed (SSE) responses */
 	const char *system_prompt; /* system message; NULL uses a default */
 	/* Host facts the model cannot see (OS, userland, hardware). Sent in

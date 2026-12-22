@@ -812,6 +812,15 @@ successfully cancelled a turn that was in flight; this is reported to
 as the turn's status, not returned directly by
 .Fn clm_agent_cancel
 itself.
+.It Bq Er E2BIG
+The turn reached
+.Va max_iterations .
+This is reported to
+.Va on_turn_done
+as the turn's status.
+It is not an error: the agent state is
+.Dv CLM_STATE_COMPLETE ,
+and turn hooks get the last assistant text.
 .It Bq Er ENOENT
 A remove function found no hook with that pair.
 .It Bq Er EBUSY

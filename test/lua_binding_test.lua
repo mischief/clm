@@ -64,6 +64,23 @@ clm.run(function()
 end)
 check(results[1] == "ok:ran echo hi", "the Lua tool got its arguments and answered")
 
+-- max_iterations ends a tool turn without an error: the text so far and
+-- a status that names the limit.
+do
+    local m = agent{ max_iterations = 1 }
+    m:tool{
+        name = "shell_exec", description = "a fake shell", no_prompt = true,
+        params = { type = "object", properties = { command = { type = "string" } } },
+        invoke = function() return "ran" end,
+    }
+    local reply, st = m:turn("shelltest")
+    check(type(reply) == "string", "max_iterations: the turn returns text")
+    check(st ~= 0 and math.type(st) == "integer",
+        "max_iterations: the status names the limit")
+    check(m:state() == "complete", "max_iterations: the agent is not in error")
+    m:close()
+end
+
 -- A pre_tool hook can deny, and the model sees why.
 results = {}
 t:on("pre_tool", function(call)

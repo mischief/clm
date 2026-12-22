@@ -115,6 +115,8 @@ agent by hand.
 ## Agent
 
 - `a:turn(prompt[, opts])` returns `text, 0`, or `nil, err, status`.
+  When `max_iterations` ends the turn, it returns the last assistant
+  text and a negative status (`-E2BIG`).
   Inside a coroutine it waits there while other coroutines run; outside
   one it runs the loop until the turn ends. `opts.schema` is a JSON
   Schema (a Lua table) the reply must match; the turn then returns the
