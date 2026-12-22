@@ -43,6 +43,8 @@ do
     check(chunks == 2, "complete: no text after the stop")
     local again = clm.complete{ url = url, model = "mock", prompt = "hello" }
     check(again ~= nil and #again.text > 0, "complete: runs again after a stop")
+end
+
 -- Request options: accepted, and a wrong type is an error.
 do
     local o = agent{ stream = false, max_tokens = 64, temperature = 0.2,
@@ -58,6 +60,8 @@ do
     local r = clm.complete{ url = url, model = "mock", prompt = "hello",
         max_tokens = 64, seed = 7 }
     check(r ~= nil and #r.text > 0, "request options: clm.complete takes them")
+end
+
 -- A reply the token limit left empty: no placeholder text, and the stop
 -- reason says why.
 do

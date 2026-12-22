@@ -38,7 +38,7 @@ struct tstate {
 	int64_t context_size;
 	int64_t autocompact_tokens;
 	int cancel_on_text;  /* on_assistant_text cancels the turn once */
-	int cancel_on_usage; /* on_usage cancels the turn; result in cancel_rc */
+	int cancel_on_usage; /* on_usage cancels; result in cancel_rc */
 	int cancel_rc;
 	int turn_done;
 	int turn_status;
@@ -4359,6 +4359,10 @@ test_cancel_from_usage_cb(uv_loop_t *loop)
 		run_until_done(&st);
 		CHECK(st.turn_status == 0, "usage cancel: the next turn runs");
 
+		teardown(&st, srv);
+	}
+}
+
 /* max_tokens goes out under each provider's name, extra keys are added,
  * and a key clm set keeps clm's value. */
 static void
@@ -4427,6 +4431,7 @@ test_request_opts(uv_loop_t *loop)
 		teardown(&st, srv);
 	}
 }
+
 /* (g3e) Anthropic: a message queued during a tool rides after the
  * tool_result blocks, and an empty reply leaves an assistant turn in history so
  * the next prompt is a turn of its own. */
