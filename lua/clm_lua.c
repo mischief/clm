@@ -239,6 +239,7 @@ struct lagent {
 	bool sync_wait;
 	bool want_json;  /* the current turn set a schema; decode its reply */
 	int last_finish; /* last clm_finish_reason, or -1 for none yet */
+	bool message_hooks; /* agent:on("message") was called */
 };
 
 /* clm_finish_reason as a short string. */
@@ -486,6 +487,32 @@ cb_turn_done(int status, void *user)
 	}
 }
 
+/* message: each hook gets the message as history() shows it. */
+static void
+cb_message(const struct clm_message *msg, void *user)
+{
+	struct lagent *la = user;
+	lua_State *mainL = la->c->L;
+	cJSON *j;
+	int n;
+
+	if (!la->message_hooks)
+		return;
+	j = clm_message_to_json_full(msg, NULL);
+	if (j == NULL)
+		return;
+	push_field(mainL, la, "hooks");
+	lua_getfield(mainL, -1, "message");
+	n = lua_istable(mainL, -1) ? (int)lua_rawlen(mainL, -1) : 0;
+	for (int i = 1; i <= n; i++) {
+		lua_rawgeti(mainL, -1, i);
+		clm_lua_push_json_value(mainL, j);
+		call_cb(mainL, "message", 1);
+	}
+	lua_pop(mainL, 2);
+	cJSON_Delete(j);
+}
+
 static const struct clm_callbacks callbacks = {
     .on_assistant_text = cb_text,
     .on_reasoning = cb_reasoning,
@@ -496,6 +523,7 @@ static const struct clm_callbacks callbacks = {
     .on_finish_reason = cb_finish,
     .on_turn_done = cb_turn_done,
     .on_notice = cb_notice,
+    .on_message = cb_message,
 };
 
 static void
@@ -1197,12 +1225,12 @@ l_tool(lua_State *L)
 	return 0;
 }
 
-/* agent:on("pre_tool"|"turn_start"|"turn_end", fn) */
+/* agent:on("pre_tool"|"turn_start"|"turn_end"|"message", fn) */
 static int
 l_on(lua_State *L)
 {
 	static const char *const events[] = {
-	    "pre_tool", "turn_start", "turn_end", NULL};
+	    "pre_tool", "turn_start", "turn_end", "message", NULL};
 	struct lagent *la = check_agent(L, 1);
 	int ev = luaL_checkoption(L, 2, NULL, events);
 	bool first;
@@ -1225,6 +1253,8 @@ l_on(lua_State *L)
 	lua_rawseti(L, -2, (lua_Integer)lua_rawlen(L, -2) + 1);
 	if (ev == 0 && first)
 		(void)clm_agent_add_pre_tool_hook(la->agent, pre_tool_hook, la);
+	if (ev == 3)
+		la->message_hooks = true;
 	return 0;
 }
 

@@ -136,6 +136,46 @@ clm.run(function() t:turn("say something") end)
 check(seen.prompt == "say something" and seen.text ~= nil, "turn hooks fire")
 t:close()
 
+-- The message hook sees each message as it enters the history, in the
+-- shape history() gives.
+do
+    local m = agent{ permission = "allow" }
+    local got = {}
+    m:on("message", function(msg) got[#got + 1] = msg end)
+    clm.run(function() m:turn("readtest") end)
+    -- Everything after the system message, which comes before any hook.
+    local h = m:history()
+    local same = #got == #h - 1
+    for i = 1, #got do
+        local a, b = got[i], h[i + 1]
+        same = same and b ~= nil and a.role == b.role and
+            a.content == b.content and
+            (a.tool_calls ~= nil) == (b.tool_calls ~= nil) and
+            a.tool_call_id == b.tool_call_id
+    end
+    check(same, "message hook: one call per message, as history() has it")
+    local roles = {}
+    for _, msg in ipairs(got) do
+        if msg.content ~= "readtest" and msg.role == "user" then
+            roles[#roles + 1] = "ctx"
+        else
+            roles[#roles + 1] = msg.role
+        end
+    end
+    check(table.concat(roles, " "):find("user assistant tool assistant$"),
+        "message hook: the prompt, the tool call and its result, got " ..
+        table.concat(roles, " "))
+    got = {}
+    clm.run(function()
+        m:notify("notify text")
+        while m:state() ~= "complete" or #got < 2 do clm.sleep(10) end
+    end)
+    check(got[1] ~= nil and got[1].role == "user" and
+        got[1].content == "notify text",
+        "message hook: notify text enters as a message")
+    m:close()
+end
+
 -- Two agents at once, inside one clm.run.
 local b1, b2 = agent{}, agent{}
 local done = 0

@@ -139,6 +139,11 @@ agent by hand.
 - `a:on("turn_start", fn)` with `info.prompt`, and `a:on("turn_end", fn)`
   with `info.status`, `info.text` and `info.stop_reason`. These run as
   plain calls.
+- `a:on("message", fn)`: `fn(msg)` for each message as it enters the
+  history, in the shape `a:history()` gives: the prompt, context updates,
+  assistant replies with their `tool_calls`, tool results and `notify`
+  text. It runs as a plain call. Compaction and `a:clear()` rewrite the
+  history without calling it.
 - `a:prompt_set(key, text)` sets a system prompt part; nil removes it.
 - `a:notify(text)` delivers an event: it starts a turn when the agent is
   idle, or joins the running one.
