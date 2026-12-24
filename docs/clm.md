@@ -9,6 +9,11 @@ CLM(1) - General Commands Manual
 **clm**
 **setup**  
 **clm**
+**models**
+\[**--remote**]
+\[**--json**]
+\[*provider&nbsp;...*]  
+**clm**
 **peer&nbsp;list**
 \[**--json**]  
 **clm**
@@ -87,6 +92,31 @@ is unset) and seeds the builtin plugins into its
 subdirectory; see
 [clm-config(5)](clm-config.md).
 Safe to re-run: it never overwrites a file that already exists.
+
+**clm** **models**
+lists the
+*provider*/*model*
+entries of
+*config.lua*,
+one per line with the provider kind, sorted.
+A star marks the default model.
+With
+**--remote**
+it asks the server of each provider for the models it serves
+(`GET /models`),
+all at once, with the URL and key the provider uses for a session.
+A server that fails gets a line on standard error, and the others
+still list.
+Names of providers limit the list to those providers.
+With
+**--json**
+it prints an array of objects with the keys
+`name`, `model`, `provider`, `kind`
+and
+`default`.
+The exit status is 1 if a provider is not in
+*config.lua*
+or a server failed.
 
 The options are as follows:
 

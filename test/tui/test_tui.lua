@@ -1914,6 +1914,47 @@ tests.pipe = function(url)
 	    "pipe: the lines go to the model in order")
 end
 
+tests.models = function(url)
+	-- clm models lists config.lua's models; --remote asks each server.
+	local env = { XDG_CONFIG_HOME = driver.TEST_DIR .. "/config",
+	    XDG_STATE_HOME = STATE_HOME, XDG_CACHE_HOME = STATE_HOME .. "/cache" }
+	local code, out = run_both({ BIN, "models" }, env)
+
+	check(code == 0 and out:match("%* mock/mock%-model%s+openai\n") and
+	    out:match("\n  mock/other%-model%s+openai\n"),
+	    "models: lists the config's models and stars the default")
+	code, out = run_both({ BIN, "models", "--json" }, env)
+	check(code == 0 and has(out, '"name":"mock/mock-model"') and
+	    has(out, '"default":true') and has(out, '"kind":"openai"'),
+	    "models: --json gives the same list")
+	code, out = run_both({ BIN, "models", "nosuch" }, env)
+	check(code == 1 and has(out, "no provider nosuch"),
+	    "models: an unknown provider is an error")
+
+	local cfgdir = STATE_HOME .. "/models-remote"
+	sys.mkdir(cfgdir)
+	sys.mkdir(cfgdir .. "/clm")
+	local f = assert(io.open(cfgdir .. "/clm/config.lua", "w"))
+	f:write(([[
+return {
+    model = "live/mock-model",
+    providers = {
+        live = { kind = "openai", url = %q, models = {} },
+        dead = { kind = "openai", url = "http://127.0.0.1:1/v1" },
+    },
+}
+]]):format(url))
+	f:close()
+	env.XDG_CONFIG_HOME = cfgdir
+	code, out = run_both({ BIN, "models", "--remote", "live" }, env)
+	check(code == 0 and out:match("%* live/mock%-model%s+openai\n"),
+	    "models: --remote lists the server's models, got: " .. out)
+	code, out = run_both({ BIN, "models", "--remote" }, env)
+	check(code == 1 and has(out, "live/mock-model") and
+	    has(out, "models: dead:"),
+	    "models: a server that fails is reported, and the rest still list")
+end
+
 tests.peer_midstream = function(url)
 	-- A peer message that arrives while a reply streams shows after the
 	-- reply, so it does not cut the reply's markdown in two.
@@ -1953,7 +1994,7 @@ local ORDER = { "connection", "offline", "agent", "markdown", "scrollback",
 	"allow_all",
 	"help_popup", "narrow_status", "plugin_commands", "plugin_load",
 	"mcp_spawn_fail", "pipe", "peer_midstream", "config_error",
-	"auto_no_hook", "queue_two", "queue_status" }
+	"auto_no_hook", "queue_two", "queue_status", "models" }
 
 local selected = {}
 for i = 1, #arg do

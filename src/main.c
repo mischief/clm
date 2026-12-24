@@ -46,6 +46,7 @@ usage(const char *prog)
 {
 	clm_dprintf(STDERR_FILENO,
 	    "usage: %s setup\n"
+	    "       %s models [--remote] [--json] [PROVIDER...]\n"
 	    "       %s peer list [--json]\n"
 	    "       %s peer send [--from ID | --wait SECS] TARGET [TEXT... | "
 	    "-]\n"
@@ -58,10 +59,13 @@ usage(const char *prog)
 	    "[--allow-all-tools] [--auto] "
 	    "[-r|--resume [ID]] "
 	    "[-V|--version] [-h|--help]\n",
-	    prog, prog, prog, prog, prog);
+	    prog, prog, prog, prog, prog, prog);
 	clm_dprintf(STDERR_FILENO,
 	    "  setup                 write a starter config.lua and seed "
 	    "builtin plugins\n"
+	    "  models                list config.lua's provider/model "
+	    "entries;\n"
+	    "                        --remote asks each server for its models\n"
 	    "  peer list             show the running clm sessions; --json "
 	    "for the\n"
 	    "                        raw listing\n"
@@ -1219,6 +1223,287 @@ run_setup(void)
 	return 0;
 }
 
+static int
+cmp_str(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+/* The provider kind as the agent reads it: unset means openai. */
+static const char *
+models_kind(struct clm_lua_cfg *lcfg, const char *spec)
+{
+	char prov[128];
+	size_t n = strcspn(spec, "/");
+	const char *kind;
+
+	if (n >= sizeof(prov))
+		return "openai";
+	memcpy(prov, spec, n);
+	prov[n] = '\0';
+	kind = clm_lua_cfg_provider_str(lcfg, prov, "kind");
+	return kind != NULL ? kind : "openai";
+}
+
+/* One provider's GET /models, for `clm models --remote`. */
+struct models_probe {
+	const char *provider; /* borrowed from the provider list */
+	struct clm_front_conn conn;
+	struct clm_agent *agent;
+	char **ids; /* "provider/id", owned */
+	size_t nids;
+	char *err;
+	bool done;
+};
+
+static void
+models_probe_ok(char **ids, void *user)
+{
+	struct models_probe *p = user;
+	size_t n = 0;
+
+	while (ids != NULL && ids[n] != NULL)
+		n++;
+	p->ids = calloc(n + 1, sizeof(*p->ids));
+	if (p->ids == NULL)
+		p->err = strdup("out of memory");
+	for (size_t i = 0; p->ids != NULL && i < n; i++) {
+		if (asprintf(&p->ids[p->nids], "%s/%s", p->provider, ids[i]) >=
+		    0)
+			p->nids++;
+		else
+			p->ids[p->nids] = NULL;
+	}
+	p->done = true;
+}
+
+static void
+models_probe_fail(const char *msg, void *user)
+{
+	struct models_probe *p = user;
+
+	p->err = strdup(msg != NULL ? msg : "the request failed");
+	p->done = true;
+}
+
+static size_t
+models_pending(const struct models_probe *p, size_t n)
+{
+	size_t left = 0;
+
+	for (size_t i = 0; i < n; i++)
+		left += !p[i].done;
+	return left;
+}
+
+/*
+ * Ask the server of each provider in provs for its models, all at once.
+ * Returns the "provider/id" list, or NULL when there are none. Each provider
+ * that fails gets a line on stderr and counts in *nfail.
+ */
+static char **
+models_remote(
+    struct clm_lua_cfg *lcfg, char **provs, size_t nprov, size_t *nfail)
+{
+	struct models_probe *p = calloc(nprov + 1, sizeof(*p));
+	const struct clm_callbacks cb = {0};
+	struct clm_host *host = NULL;
+	uv_loop_t loop;
+	char **out = NULL;
+	size_t total = 0, k = 0;
+
+	*nfail = nprov;
+	if (p == NULL || uv_loop_init(&loop) != 0) {
+		free(p);
+		return NULL;
+	}
+	if (clm_host_uv_new(&loop, &host) < 0) {
+		free(p);
+		(void)uv_loop_close(&loop);
+		return NULL;
+	}
+	for (size_t i = 0; i < nprov; i++) {
+		p[i].provider = provs[i];
+		if (clm_front_conn_resolve(
+		        lcfg, provs[i], NULL, NULL, &p[i].conn) < 0 ||
+		    !p[i].conn.found)
+			p[i].err = strdup("no url in config.lua");
+		else if (clm_agent_new(&p[i].conn.cfg, host, &cb, NULL,
+		             &p[i].agent) < 0 ||
+		    clm_agent_list_models(p[i].agent, models_probe_ok,
+		        models_probe_fail, &p[i]) < 0)
+			p[i].err = strdup("cannot start the request");
+		if (p[i].err != NULL)
+			p[i].done = true;
+	}
+	while (models_pending(p, nprov) > 0 && uv_run(&loop, UV_RUN_ONCE) != 0)
+		;
+
+	*nfail = 0;
+	for (size_t i = 0; i < nprov; i++) {
+		if (!p[i].done)
+			p[i].err = strdup("no answer");
+		if (p[i].err != NULL || !p[i].done) {
+			clm_dprintf(STDERR_FILENO, "models: %s: %s\n",
+			    p[i].provider,
+			    p[i].err != NULL ? p[i].err : "no answer");
+			(*nfail)++;
+		}
+		total += p[i].nids;
+	}
+	if (total > 0)
+		out = calloc(total + 1, sizeof(*out));
+	for (size_t i = 0; i < nprov; i++) {
+		for (size_t j = 0; j < p[i].nids; j++) {
+			if (out != NULL)
+				out[k++] = p[i].ids[j];
+			else
+				free(p[i].ids[j]);
+		}
+		free(p[i].ids);
+		free(p[i].err);
+		if (p[i].agent != NULL)
+			clm_agent_free(p[i].agent);
+	}
+	free(p);
+	clm_host_uv_free(host);
+	(void)clm_drain_loop(&loop);
+	return out;
+}
+
+/* Keep the entries of names whose provider is in want; NULL want keeps all.
+ * Frees what it drops. Returns the new count. */
+static size_t
+models_filter(char **names, size_t n, char **want, size_t nwant)
+{
+	size_t k = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		size_t pl = strcspn(names[i], "/");
+		bool keep = nwant == 0;
+
+		for (size_t j = 0; !keep && j < nwant; j++)
+			keep = strlen(want[j]) == pl &&
+			    strncmp(want[j], names[i], pl) == 0;
+		if (keep)
+			names[k++] = names[i];
+		else
+			free(names[i]);
+	}
+	if (names != NULL)
+		names[k] = NULL;
+	return k;
+}
+
+/*
+ * `clm models [--remote] [--json] [PROVIDER...]`: the provider/model entries
+ * of config.lua, or with --remote the models each provider's server lists.
+ * Sorted; the default model has a star.
+ */
+static int
+run_models(int argc, char *argv[])
+{
+	autofree char *cpath = xdg_config_path("clm/config.lua");
+	autofree char *err = NULL;
+	struct clm_lua_cfg *lcfg;
+	autofreev char **names = NULL;
+	autofreev char **provs = NULL;
+	char **want = argv + 2;
+	const char *def;
+	bool json = false, remote = false;
+	size_t n = 0, nwant = 0, nprov = 0, nfail = 0, width = 0;
+
+	for (int i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "--json") == 0)
+			json = true;
+		else if (strcmp(argv[i], "--remote") == 0)
+			remote = true;
+		else if (argv[i][0] == '-') {
+			clm_dprintf(STDERR_FILENO,
+			    "usage: %s models [--remote] [--json] "
+			    "[PROVIDER...]\n",
+			    argv[0]);
+			return 2;
+		} else
+			want[nwant++] = argv[i];
+	}
+	if (cpath == NULL)
+		return 1;
+	lcfg = clm_lua_cfg_load(cpath, &err);
+	if (lcfg == NULL) {
+		if (err != NULL)
+			clm_dprintf(STDERR_FILENO,
+			    "models: config.lua failed to load: %s\n", err);
+		else
+			clm_dprintf(STDERR_FILENO, "models: no %s\n", cpath);
+		return 1;
+	}
+	for (size_t i = 0; i < nwant; i++) {
+		if (clm_lua_cfg_provider_str(lcfg, want[i], "url") == NULL) {
+			clm_dprintf(STDERR_FILENO,
+			    "models: no provider %s in config.lua\n", want[i]);
+			clm_lua_cfg_free(lcfg);
+			return 1;
+		}
+	}
+	if (remote) {
+		provs = clm_lua_cfg_list_names(lcfg, "providers");
+		while (provs != NULL && provs[nprov] != NULL)
+			nprov++;
+		nprov = models_filter(provs, nprov, want, nwant);
+		if (nprov > 0)
+			qsort(provs, nprov, sizeof(*provs), cmp_str);
+		names = models_remote(lcfg, provs, nprov, &nfail);
+	} else {
+		names = clm_lua_cfg_list_names(lcfg, "models");
+	}
+	while (names != NULL && names[n] != NULL)
+		n++;
+	n = models_filter(names, n, want, nwant);
+	for (size_t i = 0; i < n; i++)
+		if (strlen(names[i]) > width)
+			width = strlen(names[i]);
+	if (n > 0)
+		qsort(names, n, sizeof(*names), cmp_str);
+	def = clm_lua_cfg_get_str(lcfg, "model");
+
+	if (json) {
+		json_cleanup cJSON *arr = cJSON_CreateArray();
+		autofree char *text = NULL;
+
+		for (size_t i = 0; arr != NULL && i < n; i++) {
+			cJSON *o = cJSON_CreateObject();
+			size_t pl = strcspn(names[i], "/");
+
+			if (o == NULL)
+				break;
+			cJSON_AddItemToArray(arr, o);
+			cJSON_AddStringToObject(o, "name", names[i]);
+			cJSON_AddStringToObject(o, "model", names[i] + pl + 1);
+			names[i][pl] = '\0';
+			cJSON_AddStringToObject(o, "provider", names[i]);
+			names[i][pl] = '/';
+			cJSON_AddStringToObject(
+			    o, "kind", models_kind(lcfg, names[i]));
+			cJSON_AddBoolToObject(o, "default",
+			    def != NULL && strcmp(def, names[i]) == 0);
+		}
+		text = arr != NULL ? cJSON_PrintUnformatted(arr) : NULL;
+		if (text != NULL)
+			clm_dprintf(STDOUT_FILENO, "%s\n", text);
+		clm_lua_cfg_free(lcfg);
+		return text != NULL && nfail == 0 ? 0 : 1;
+	}
+	if (n == 0 && nfail == 0)
+		clm_dprintf(STDOUT_FILENO, "no models\n");
+	for (size_t i = 0; i < n; i++)
+		clm_dprintf(STDOUT_FILENO, "%c %-*s  %s\n",
+		    def != NULL && strcmp(def, names[i]) == 0 ? '*' : ' ',
+		    (int)width, names[i], models_kind(lcfg, names[i]));
+	clm_lua_cfg_free(lcfg);
+	return nfail == 0 ? 0 : 1;
+}
+
 /* `clm peer list [--json]`: the running clm agents of this user. */
 static int
 run_peer_list(int argc, char *argv[])
@@ -1738,6 +2023,8 @@ main(int argc, char *argv[])
 	}
 	if (argc >= 2 && strcmp(argv[1], "setup") == 0)
 		return run_setup();
+	if (argc >= 2 && strcmp(argv[1], "models") == 0)
+		return run_models(argc, argv);
 	if (argc >= 2 && strcmp(argv[1], "peer") == 0)
 		return run_peer(argc, argv);
 
