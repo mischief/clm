@@ -804,14 +804,21 @@ clm_history_add_assistant_text(
 }
 
 struct clm_message *
-clm_history_add_assistant_tool_calls(struct clm_history *h)
+clm_history_add_assistant_tool_calls(
+    struct clm_history *h, const char *content, const struct clm_compressor *cz)
 {
 	struct clm_message *m = clm_message_create(CLM_ROLE_ASSISTANT);
 	if (m == NULL)
 		return NULL;
 
-	/* content/content_len already NULL/0 from calloc in clm_message_create.
-	 */
+	/* comment text beside the calls is kept on the same message, like
+	 * reasoning. content/content_len default NULL/0 from calloc when the
+	 * reply carried no text. */
+	if (content != NULL && message_set_content(m, content, cz) < 0) {
+		clm_message_free(m);
+		return NULL;
+	}
+
 	TAILQ_INSERT_TAIL(h, m, entries);
 	return m;
 }
@@ -1416,11 +1423,9 @@ clm_message_from_json(
 		if (m == NULL)
 			return -ENOMEM;
 	} else {
-		m = clm_history_add_assistant_tool_calls(h);
+		m = clm_history_add_assistant_tool_calls(h, content, cz);
 		if (m == NULL)
 			return -ENOMEM;
-		if (content != NULL && message_set_content(m, content, cz) < 0)
-			goto fail_nomem;
 	}
 
 	if (reasoning != NULL &&

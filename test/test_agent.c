@@ -2923,6 +2923,63 @@ test_reasoning_key_and_off(uv_loop_t *loop, int send_reasoning)
 	teardown(&st, srv);
 }
 
+/* A tool-call reply that carries commentary text keeps that text on its
+ * assistant message in history, so the model sees it on the next step and
+ * does not repeat it (bug 9283b4a). Reasoning stays beside it too. */
+static void
+test_tool_call_keeps_commentary(uv_loop_t *loop)
+{
+	static const char *call =
+	    "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+	    "\"Yes, I can see renders.\",\"reasoning\":\"PLAN_KEY\","
+	    "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\","
+	    "\"function\":{\"name\":\"echo_hello\",\"arguments\":\"{}\"}}]},"
+	    "\"finish_reason\":\"tool_calls\"}]}";
+	static const char *done =
+	    "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+	    "\"done\"},\"finish_reason\":\"stop\"}]}";
+	struct tstate st = {0};
+	struct canned_server *srv;
+	struct clm_tool_def def = {0};
+	const struct clm_message *m;
+	bool found = false;
+
+	st.loop = loop;
+	srv = canned_start(loop);
+	CHECK(srv != NULL, "canned_start");
+	canned_reply(srv, call);
+	canned_reply(srv, done);
+
+	st.agent = make_agent(&st, canned_port(srv));
+	def.name = "echo_hello";
+	def.description = "echo hello";
+	def.params_schema = "{\"type\":\"object\",\"properties\":{}}";
+	def.invoke = echo_hello;
+	CHECK(clm_tool_add(st.agent, &def) == 0, "clm_tool_add");
+
+	CHECK(clm_agent_submit(st.agent, "use the tool") == 0, "submit");
+	run_until_done(&st);
+	CHECK(st.turn_status == 0, "commentary: the tool turn succeeds");
+
+	TAILQ_FOREACH(m, clm_agent_get_history(st.agent), entries)
+	{
+		if (m->role == CLM_ROLE_ASSISTANT &&
+		    !TAILQ_EMPTY(&m->tool_calls)) {
+			found = true;
+			CHECK(m->content != NULL &&
+			        strcmp(m->content, "Yes, I can see renders.") ==
+			            0,
+			    "commentary text is kept beside the tool calls");
+			CHECK(m->reasoning != NULL &&
+			        strcmp(m->reasoning, "PLAN_KEY") == 0,
+			    "reasoning is still kept beside the tool calls");
+		}
+	}
+	CHECK(found, "an assistant tool-call message exists in history");
+
+	teardown(&st, srv);
+}
+
 /* (g) Streamed reasoning channel, finish_reason, and usage/timings. */
 static void
 test_stream_meta(uv_loop_t *loop)
@@ -3357,7 +3414,7 @@ test_responses_chain(uv_loop_t *loop)
 
 		clm_history_init(&h);
 		clm_history_add_user(&h, "earlier", NULL);
-		m = clm_history_add_assistant_tool_calls(&h);
+		m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 		clm_message_add_tool_call(m, "call_lost", "shell_exec", "{}");
 		CHECK(clm_agent_restore_history(st.agent, &h) == 0,
 		    "chain: restore a history with a lost result");
@@ -5156,7 +5213,7 @@ test_history_compact(void)
 	clm_history_add_assistant_text(&h, "reply1", NULL);
 
 	clm_history_add_user(&h, "turn2", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	tc = clm_message_add_tool_call(m, "call1", "shell_exec", "{}");
 	CHECK(tc != NULL, "compact: seed tool call");
 	clm_history_add_tool_result(&h, "call1", "shell_exec", "tool output",
@@ -5251,7 +5308,7 @@ test_history_compact_agentic(void)
 		char id[16], out[16];
 		snprintf(id, sizeof(id), "call%d", i);
 		snprintf(out, sizeof(out), "out%d", i);
-		m = clm_history_add_assistant_tool_calls(&h);
+		m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 		CHECK(
 		    clm_message_add_tool_call(m, id, "local_map", "{}") != NULL,
 		    "agentic compact: seed call");
@@ -5304,12 +5361,12 @@ test_history_compact_agentic(void)
 		clm_history_init(&h2);
 		clm_history_add_system(&h2, "S", NULL);
 		clm_history_add_user(&h2, "M", NULL);
-		m = clm_history_add_assistant_tool_calls(&h2);
+		m = clm_history_add_assistant_tool_calls(&h2, NULL, NULL);
 		CHECK(clm_message_add_tool_call(m, "c1", "t", "{}") != NULL,
 		    "agentic compact: seed short call1");
 		clm_history_add_tool_result(
 		    &h2, "c1", "t", "o1", strlen("o1"), NULL);
-		m = clm_history_add_assistant_tool_calls(&h2);
+		m = clm_history_add_assistant_tool_calls(&h2, NULL, NULL);
 		CHECK(clm_message_add_tool_call(m, "c2", "t", "{}") != NULL,
 		    "agentic compact: seed short call2");
 		clm_history_add_tool_result(
@@ -5336,7 +5393,7 @@ test_history_supersede(void)
 
 	/* Turn 1: local_map + examine results. */
 	clm_history_add_user(&h, "turn1", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "c1", "local_map", "{}");
 	clm_message_add_tool_call(m, "c2", "examine", "{}");
 	clm_history_add_tool_result(
@@ -5347,7 +5404,7 @@ test_history_supersede(void)
 
 	/* Turn 2: a fresh local_map batch (its result not yet recorded). */
 	clm_history_add_user(&h, "turn2", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "c3", "local_map", "{}");
 
 	CHECK(clm_history_supersede_tool(&h, "local_map", stub) == 1,
@@ -5378,7 +5435,7 @@ test_history_supersede(void)
 	CHECK(count_role(&h, CLM_ROLE_TOOL) == 3, "supersede: no orphans");
 
 	/* Second pass with the same stub: idempotent, nothing re-stubbed. */
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "c4", "local_map", "{}");
 	CHECK(clm_history_supersede_tool(&h, "local_map", stub) == 1,
 	    "supersede: v2 stubbed once v3 batch opens");
@@ -6343,6 +6400,7 @@ test_agent_suite(void *arg)
 	test_reasoning_resent(&loop, CLM_REASONING_TASK);
 	test_reasoning_key_and_off(&loop, 0);
 	test_reasoning_key_and_off(&loop, -1);
+	test_tool_call_keeps_commentary(&loop);
 	test_stream_meta(&loop);
 	test_stream_split_timings(&loop);
 	test_responses_stream(&loop);

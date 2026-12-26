@@ -318,7 +318,8 @@ test_free_pending_tool_call(void)
 
 	calls = tool_calls();
 	CHECK(calls != NULL, "parse tool call");
-	CHECK(clm_tools_dispatch(st.agent, calls) == 0, "dispatch mcp tool");
+	CHECK(clm_tools_dispatch(st.agent, calls, NULL) == 0,
+	    "dispatch mcp tool");
 	cJSON_Delete(calls);
 	CHECK(mock_request_count == 4, "tool call requests pending");
 

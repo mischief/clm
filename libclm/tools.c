@@ -1483,7 +1483,8 @@ gate_run(struct clm_tool_invocation *inv)
 }
 
 int
-clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
+clm_tools_dispatch(
+    struct clm_agent *agent, cJSON *tool_calls, const char *content)
 {
 	struct clm_tool_batch *batch;
 	struct clm_message *amsg;
@@ -1499,7 +1500,8 @@ clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls)
 		n = (size_t)arr_size;
 	}
 
-	amsg = clm_history_add_assistant_tool_calls(&agent->history);
+	amsg = clm_history_add_assistant_tool_calls(
+	    &agent->history, content, agent->compressor);
 	if (amsg == NULL)
 		return -ENOMEM;
 

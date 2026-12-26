@@ -156,7 +156,7 @@ fuzz_one(const uint8_t *data, size_t size)
 	}
 
 	/* Dispatch the adversarial tool-calls array. */
-	clm_tools_dispatch(agent, tool_calls);
+	clm_tools_dispatch(agent, tool_calls, NULL);
 
 	clm_agent_free(agent);
 }

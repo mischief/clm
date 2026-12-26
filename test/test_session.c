@@ -37,7 +37,7 @@ fill_history(struct clm_history *h)
 	clm_history_add_system(h, "you are test", NULL);
 	clm_history_add_user(
 	    h, "hello\nworld \"quoted\" \xf0\x9f\xa6\xb4", NULL);
-	m = clm_history_add_assistant_tool_calls(h);
+	m = clm_history_add_assistant_tool_calls(h, NULL, NULL);
 	clm_message_add_tool_call(
 	    m, "call_1", "shell_exec", "{\"cmd\":\"ls\"}");
 	clm_message_add_tool_call(
@@ -402,7 +402,7 @@ test_dangling_tool_call_repair(const char *dir)
 	 * case that motivated this. */
 	clm_history_init(&h);
 	clm_history_add_user(&h, "run something", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(
 	    m, "call_1", "shell_exec", "{\"cmd\":\"ls\"}");
 
@@ -429,9 +429,9 @@ test_dangling_tool_call_repair(const char *dir)
 	 * the second batch and an event. It moves up next to its call. */
 	clm_history_init(&h);
 	clm_history_add_user(&h, "go", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_a", "shell_exec", "{}");
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_b", "shell_exec", "{}");
 	clm_history_add_tool_result(&h, "call_b", "shell_exec", "b", 1, NULL);
 	clm_history_add_user(&h, "[monitor 1] line", NULL);
@@ -454,7 +454,7 @@ test_dangling_tool_call_repair(const char *dir)
 	 * missing one filled in right after. */
 	clm_history_init(&h);
 	clm_history_add_user(&h, "run two things", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_a", "shell_exec", "{}");
 	clm_message_add_tool_call(m, "call_b", "shell_exec", "{}");
 	clm_history_add_tool_result(
@@ -482,9 +482,9 @@ test_dangling_tool_call_repair(const char *dir)
 	 * messages" run for the first). */
 	clm_history_init(&h);
 	clm_history_add_user(&h, "go", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_x", "shell_exec", "{}");
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_y", "shell_exec", "{}");
 
 	CHECK(clm_history_repair_dangling_tool_calls(&h) == 2,
@@ -499,7 +499,7 @@ test_dangling_tool_call_repair(const char *dir)
 	 * dangling-call fixture, not a clean one. */
 	clm_history_init(&h);
 	clm_history_add_user(&h, "run one thing", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "call_1", "shell_exec", "{}");
 	clm_history_add_tool_result(
 	    &h, "call_1", "shell_exec", "ok", strlen("ok"), NULL);
@@ -522,7 +522,7 @@ test_dangling_tool_call_repair(const char *dir)
 		clm_history_add_user(&tmp, "do a thing", NULL);
 		CHECK(clm_session_append(s, TAILQ_FIRST(&tmp), NULL) == 0,
 		    "append user message");
-		tm = clm_history_add_assistant_tool_calls(&tmp);
+		tm = clm_history_add_assistant_tool_calls(&tmp, NULL, NULL);
 		clm_message_add_tool_call(
 		    tm, "call_crash", "shell_exec", "{\"cmd\":\"doas ...\"}");
 		CHECK(clm_session_append(s, tm, NULL) == 0,
@@ -864,12 +864,12 @@ test_supersede_drops_images(void)
 
 	clm_history_init(&h);
 	clm_history_add_user(&h, "shoot", NULL);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "c1", "screenshot", "{}");
 	old = clm_history_add_tool_result(
 	    &h, "c1", "screenshot", "shot 1", 6, NULL);
 	clm_message_add_attachment(old, "image/png", (const uint8_t *)"a", 1);
-	m = clm_history_add_assistant_tool_calls(&h);
+	m = clm_history_add_assistant_tool_calls(&h, NULL, NULL);
 	clm_message_add_tool_call(m, "c2", "screenshot", "{}");
 	m = clm_history_add_tool_result(
 	    &h, "c2", "screenshot", "shot 2", 6, NULL);

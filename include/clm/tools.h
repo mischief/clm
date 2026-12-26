@@ -77,7 +77,8 @@ cJSON *clm_tools_build_schema(const struct clm_agent *agent);
  * when every call has completed. tool_calls is the borrowed cJSON array from
  * the model response.
  */
-int clm_tools_dispatch(struct clm_agent *agent, cJSON *tool_calls);
+int clm_tools_dispatch(
+    struct clm_agent *agent, cJSON *tool_calls, const char *content);
 
 /* Abort an in-flight batch (best effort), used during agent teardown. */
 void clm_tools_cancel(struct clm_agent *agent);

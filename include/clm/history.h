@@ -126,11 +126,13 @@ CLM_API struct clm_message *clm_history_add_assistant_text(
     const struct clm_compressor *cz);
 
 /*
- * Append an assistant message that requests tool calls. Returns an empty
- * message whose tool_calls list is populated via clm_message_add_tool_call.
+ * Append an assistant message that requests tool calls. Returns a message
+ * whose tool_calls list is populated via clm_message_add_tool_call; content
+ * (commentary beside the calls, or NULL) is kept on it as well.
  */
 CLM_API struct clm_message *clm_history_add_assistant_tool_calls(
-    struct clm_history *h);
+    struct clm_history *h, const char *content,
+    const struct clm_compressor *cz);
 
 /*
  * Attach a copy of an image or audio file to a message. The request JSON

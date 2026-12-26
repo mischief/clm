@@ -2393,7 +2393,7 @@ agent_finish(struct clm_agent *agent, cJSON *tool_calls, const char *content,
 		agent->batch_reasoning_items = items;
 		items = NULL;
 		agent->finishing = false;
-		r = clm_tools_dispatch(agent, tool_calls);
+		r = clm_tools_dispatch(agent, tool_calls, content);
 		if (r < 0)
 			agent_fail(agent, "failed to dispatch tools", r);
 		return;
